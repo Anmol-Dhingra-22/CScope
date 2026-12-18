@@ -4258,10 +4258,10 @@ kbd {
   right: 22px;
   bottom: 22px;
   z-index: 90;
-  width: 380px;
+  width: 400px;
   max-width: calc(100vw - 24px);
-  height: 480px;
-  max-height: calc(100vh - 104px);
+  height: 520px;
+  max-height: calc(100vh - 96px);
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -4384,11 +4384,11 @@ kbd {
   background: var(--light-green);
 }
 .ai-message {
-  max-width: 88%;
-  padding: 9px 12px;
+  max-width: 90%;
+  padding: 10px 13px;
   border-radius: 10px;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.52;
   overflow-wrap: anywhere;
 }
 .ai-message-user {
@@ -4401,6 +4401,17 @@ kbd {
 }
 [data-theme=vscode-light] .ai-message-user {
   background: #005fb8;
+}
+.ai-msg-selection-tag {
+  display: inline-block;
+  margin-bottom: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
 }
 .ai-message-assistant {
   align-self: flex-start;
@@ -4420,19 +4431,193 @@ kbd {
   color: var(--muted);
   font-style: italic;
 }
-.ai-message-body p {
+
+/* Rich Markdown formatting inside CScope AI messages */
+.ai-message-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-message-body :is(p, ul, ol, h4, pre, blockquote, hr) {
   margin: 0;
 }
-.ai-message-body p + p {
-  margin-top: 8px;
+.ai-message-body h4.ai-heading {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+.ai-message-body .ai-list {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-message-body .ai-list li {
+  padding-left: 2px;
+}
+.ai-message-body strong {
+  font-weight: 650;
 }
 .ai-message-body code {
   font-family: var(--mono);
-  font-size: 12px;
-  padding: 1px 4px;
+  font-size: 11.5px;
+  padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(127, 127, 127, 0.14);
+  background: rgba(127, 127, 127, 0.15);
 }
+.ai-message-user .ai-message-body code {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+.ai-message-body pre.ai-code-block {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.48;
+  white-space: pre;
+}
+.ai-message-body pre.ai-code-block code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+}
+.ai-message-body blockquote.ai-quote {
+  padding: 5px 10px;
+  border-left: 3px solid var(--green);
+  background: rgba(127, 127, 127, 0.08);
+  border-radius: 0 6px 6px 0;
+  font-size: 12.5px;
+}
+[data-theme=vscode] .ai-message-body blockquote.ai-quote {
+  border-left-color: #2285cc;
+}
+[data-theme=vscode-light] .ai-message-body blockquote.ai-quote {
+  border-left-color: #005fb8;
+}
+.ai-message-body hr.ai-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+/* Attached editor selection tray in AI panel */
+.ai-selection-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--light-green);
+}
+:is([data-theme=vscode], [data-theme=vscode-light]) .ai-selection-tray {
+  background: rgba(22, 118, 185, 0.1);
+}
+.ai-selection-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ai-selection-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--green);
+  color: #fff;
+}
+[data-theme=vscode] .ai-selection-badge {
+  background: #1676b9;
+}
+[data-theme=vscode-light] .ai-selection-badge {
+  background: #005fb8;
+}
+.ai-selection-preview {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-selection-clear {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.ai-selection-clear:hover {
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--ink);
+}
+.ai-selection-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ai-quick-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.ai-quick-pill:hover:not(:disabled) {
+  border-color: var(--green);
+}
+
+/* Contextual "Ask CScope AI" button inside the editor code-area */
+.editor-ask-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--green);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+  transition: transform 120ms ease, filter 120ms ease;
+}
+.editor-ask-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.07);
+}
+[data-theme=vscode] .editor-ask-btn {
+  background: #1676b9;
+  border: 1px solid #2b92dc;
+}
+[data-theme=vscode-light] .editor-ask-btn {
+  background: #005fb8;
+}
+.editor-ask-lines {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
 .ai-input-form {
   display: flex;
   align-items: flex-end;
@@ -4476,7 +4661,7 @@ kbd {
     right: 12px;
     bottom: 12px;
     width: calc(100vw - 24px);
-    height: min(460px, calc(100vh - 88px));
+    height: min(480px, calc(100vh - 88px));
   }
   .ai-launcher {
     right: 14px;

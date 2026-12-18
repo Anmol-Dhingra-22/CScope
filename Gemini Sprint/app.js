@@ -19,7 +19,7 @@
   const { PointerChains, buildPointerChains } = CScope;
   const { bracketEdit } = CScope;
   const { useTraceChanges } = CScope;
-  const { AiChat } = CScope;
+  const { AiChat, SparkleIcon } = CScope;
 
   // Local file origins in some browsers lack randomUUID.
   function newProgramId() {
@@ -47,6 +47,9 @@
     const [answers, setAnswers] = useState({}), [selectedAddress, setSelectedAddress] = useState(null), [speed, setSpeed] = useState(1100), [showBytes, setShowBytes] = useState(false), [ready, setReady] = useState(false);
     const [consoleTab, setConsoleTab] = useState("Output"), [exampleMenu, setExampleMenu] = useState(false);
     const [confirmAction, setConfirmAction] = useState(null);
+    const [editorSelection, setEditorSelection] = useState(null);
+    const [pendingAiSelection, setPendingAiSelection] = useState(null);
+    const consumeAiSelection = useCallback(() => setPendingAiSelection(null), []);
     const preRef = useRef(null), lineRef = useRef(null), editorRef = useRef(null);
     const [inputLines, setInputLines] = useState([]);
     const terminalField = useRef(null);
@@ -67,6 +70,68 @@
     }, [waitingForInput, consoleTab, state?.output]);
     const displayedError = !dirty && trace.error && (!trace.steps.length || index === trace.steps.length - 1);
     const pointerChains = useMemo(() => state ? buildPointerChains(state) : [], [state]);
+    const aiTraceContext = useMemo(() => {
+      if (dirty) return null;
+      return {
+        stepNumber: trace.steps.length ? index + 1 : 0,
+        totalSteps: trace.steps.length,
+        line: displayedError ? trace.errorLine : state?.line ?? null,
+        message: state?.message ?? "",
+        done: Boolean(state?.done),
+        awaitingInput: Boolean(waitingForInput),
+        error: displayedError ? String(trace.error) : null,
+        errorLine: displayedError ? (trace.errorLine || 1) : null,
+        output: String(state?.output ?? "").slice(0, 4000),
+        frames: (state?.frames ?? []).map((f) => ({ id: f.id, name: f.name, line: f.line || 1 })),
+        cells: (state?.cells ?? []).filter((c) => c.region !== "literal").slice(0, 250).map((c) => ({
+          name: c.name,
+          type: typeName(c.type),
+          value: displayCell(c),
+          address: hex(c.address),
+          region: c.region,
+          changed: Boolean(state.changed?.includes(c.address)),
+          freed: Boolean(c.freed)
+        })),
+        allocations: (state?.allocations ?? []).slice(0, 64).map((a) => ({
+          address: hex(a.address),
+          size: a.size,
+          kind: a.kind || "malloc",
+          freed: Boolean(a.freed),
+          preview: (a.preview ?? []).slice(0, 12).map(String)
+        })),
+        pointerChains: pointerChains.map(({ nodes, endpoint }) => {
+          const chainStr = nodes
+            .map((n) => `${n.name} (${typeName(n.type)}, addr ${hex(n.address)} = ${displayCell(n)})`)
+            .join(" -> ");
+          return endpoint ? `${chainStr} -> [${endpoint.label}]` : chainStr;
+        })
+      };
+    }, [dirty, trace, index, state, displayedError, waitingForInput, pointerChains]);
+    const syncEditorSelection = useCallback(() => {
+      const el = editorRef.current;
+      if (!el) {
+        setEditorSelection(null);
+        return;
+      }
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? 0;
+      if (end <= start) {
+        setEditorSelection(null);
+        return;
+      }
+      const raw = el.value.slice(start, end);
+      if (!raw.trim()) {
+        setEditorSelection(null);
+        return;
+      }
+      const startLine = el.value.slice(0, start).split("\n").length;
+      const adjustedEnd = raw.endsWith("\n") && end > start + 1 ? end - 1 : end;
+      const endLine = el.value.slice(0, adjustedEnd).split("\n").length;
+      setEditorSelection({ text: raw, startLine, endLine });
+    }, []);
+    useEffect(() => {
+      setEditorSelection(null);
+    }, [code, filename]);
     useTraceChanges(view === "workspace" ? state : void 0, workspaceRef);
     const memoryCells = state?.cells.filter((c) => c.region !== "literal").sort((a, b) => a.address - b.address) ?? [];
     const notice = (text) => {
@@ -422,14 +487,28 @@
       },
         h(HighlightLine, { tokens })
       ))
-    ), h("textarea", { ref: editorRef, "aria-label": "C code editor", spellCheck: false, autoCapitalize: "off", autoComplete: "off", autoCorrect: "off", value: code, onScroll: scrollEditor, onChange: (e) => updateCode(e.target.value), onKeyDown: (e) => {
+    ), h("textarea", { ref: editorRef, "aria-label": "C code editor", spellCheck: false, autoCapitalize: "off", autoComplete: "off", autoCorrect: "off", value: code, onScroll: scrollEditor, onSelect: syncEditorSelection, onMouseUp: syncEditorSelection, onKeyUp: syncEditorSelection, onChange: (e) => updateCode(e.target.value), onKeyDown: (e) => {
       if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         const el = e.currentTarget, start = el.selectionStart, end = el.selectionEnd;
         updateCode(code.slice(0, start) + "    " + code.slice(end));
         requestAnimationFrame(() => el.setSelectionRange(start + 4, start + 4));
       }
-    } })), h("div", { className: "editor-meta" },
+    } }), editorSelection && h("button", {
+      type: "button",
+      className: "editor-ask-btn",
+      onMouseDown: (e) => e.preventDefault(),
+      onClick: () => setPendingAiSelection({ ...editorSelection, id: Date.now() }),
+      title: "Ask CScope AI about the highlighted lines"
+    },
+      h(SparkleIcon, { size: 13 }),
+      h("span", null, "Ask CScope AI"),
+      h("span", { className: "editor-ask-lines" },
+        editorSelection.startLine === editorSelection.endLine
+          ? `L${editorSelection.startLine}`
+          : `L${editorSelection.startLine}–${editorSelection.endLine}`
+      )
+    )), h("div", { className: "editor-meta" },
       h("span", null, h("span", { className: "c-badge" }, "C"), "C learning subset"),
       h("span", null, code.split("\n").length, " lines", h("span", { className: "meta-separator" }, "·"), "UTF-8")
     ), dirty && h("div", { className: "editor-visualise-prompt" },
@@ -870,7 +949,14 @@
           h("span", null, h("kbd", null, "⌘ / Ctrl S"), " Save")
         )
       )
-    ), h(AiChat, { code, filename, dirty }));
+    ), h(AiChat, {
+      code,
+      filename,
+      dirty,
+      traceContext: aiTraceContext,
+      pendingSelection: pendingAiSelection,
+      onConsumeSelection: consumeAiSelection
+    }));
   }
 
   CScope.createRoot(document.getElementById("cscope-root")).render(h(Home));
