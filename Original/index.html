@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; font-src data:; img-src 'self' file: data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>CScope — Make C Click</title>
+  <link rel="icon" href="assets/favicon.svg">
+  <script>
+(() => {
+  let theme;
+  try { theme = localStorage.getItem("cscope-colour-scheme"); } catch {}
+  document.documentElement.dataset.theme =
+    ["light", "dark", "vscode-light", "vscode"].includes(theme) ? theme : "vscode";
+})();
+  </script>
+  <link rel="stylesheet" href="assets/base.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="cscope-root"><noscript>Enable JavaScript to run CScope.</noscript></div>
+  <script src="assets/vendor.js"></script>
+  <script src="lib/terminal-input.js"></script>
+  <script src="lib/c-engine.js"></script>
+  <script src="lib/editor-input.js"></script>
+  <script src="lib/examples.js"></script>
+  <script src="components/code-highlight.js"></script>
+  <script src="components/pointer-chains.js"></script>
+  <script src="components/theme-toggle.js"></script>
+  <script src="components/trace-changes.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
