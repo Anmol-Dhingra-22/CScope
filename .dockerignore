@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+.venv
+__pycache__
+*.pyc
+.DS_Store
+Original
+Details for Gemini Sprint
+.agents
+AGENTS.md

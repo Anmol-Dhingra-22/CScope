@@ -19,6 +19,7 @@
   const { PointerChains, buildPointerChains } = CScope;
   const { bracketEdit } = CScope;
   const { useTraceChanges } = CScope;
+  const { AiChat } = CScope;
 
   // Local file origins in some browsers lack randomUUID.
   function newProgramId() {
@@ -869,7 +870,7 @@
           h("span", null, h("kbd", null, "⌘ / Ctrl S"), " Save")
         )
       )
-    ));
+    ), h(AiChat, { code, filename, dirty }));
   }
 
   CScope.createRoot(document.getElementById("cscope-root")).render(h(Home));
