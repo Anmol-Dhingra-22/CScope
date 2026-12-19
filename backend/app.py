@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, ValidationError
 logger = logging.getLogger("cscope.ai")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-FRONTEND_DIR = ROOT_DIR / "Gemini Sprint"
+FRONTEND_DIR = ROOT_DIR / "Post Gemini Sprint"
 
 # Load local .env if present (Cloud Run injects env vars directly).
 load_dotenv(ROOT_DIR / ".env")

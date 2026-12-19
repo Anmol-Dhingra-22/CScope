@@ -17,8 +17,8 @@ To keep pre-existing work and sprint work completely transparent:
 | Directory / File | Status | Description |
 |---|---|---|
 | `Original/` | **Untouched Baseline** | Pre-sprint static CScope prototype (editor, deterministic JS C subset interpreter, 4 memory panels, 8 guided examples, practice questions, saved programs). |
-| `Gemini Sprint/` | **Sprint Frontend** | Enhanced CScope workspace adding `components/ai-chat.js` (compact floating chat + expandable right-hand AI workspace, Highlight & Ask, Predict Next Step, Progressive Hints, Related Concepts, Markdown renderer), `components/ai-visualiser.js` (trusted React + SVG multi-step concept & trace visualiser), and `components/concept-profile.js` (transparent browser-local Concept Mastery & Study Profile). |
-| `backend/app.py` | **New Sprint Backend** | FastAPI server serving `Gemini Sprint/` and `POST /api/chat` using the official `google-genai` SDK (`gemini-4-hydrogen` default), proxy-aware rate limiting, prompt-injection boundaries, fast text path, and strict Pydantic + trace ground-truth validation. |
+| `Post Gemini Sprint/` | **Sprint Frontend** | Enhanced CScope workspace adding `components/ai-chat.js` (compact floating chat + expandable right-hand AI workspace, Highlight & Ask, Predict Next Step, Progressive Hints, Related Concepts, Markdown renderer), `components/ai-visualiser.js` (trusted React + SVG multi-step concept & trace visualiser), and `components/concept-profile.js` (transparent browser-local Concept Mastery & Study Profile). |
+| `backend/app.py` | **New Sprint Backend** | FastAPI server serving `Post Gemini Sprint/` and `POST /api/chat` using the official `google-genai` SDK (`gemini-4-hydrogen` default), proxy-aware rate limiting, prompt-injection boundaries, fast text path, and strict Pydantic + trace ground-truth validation. |
 | `Dockerfile` | **New Cloud Run Config** | Production container serving frontend + API on `0.0.0.0:$PORT` (`8080`). |
 
 ---
@@ -46,7 +46,7 @@ To keep pre-existing work and sprint work completely transparent:
 ## Architecture
 
 ```text
-Browser (Gemini Sprint/)
+Browser (Post Gemini Sprint/)
   CScope Editor + Deterministic C Engine (lib/c-engine.js)
        │
        │  Code + Selected Lines + Live Trace Snapshot & Timeline
