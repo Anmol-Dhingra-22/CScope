@@ -5,7 +5,8 @@
 ![Model: Gemini 4](https://img.shields.io/badge/Powered_by-Gemini_API_(google--genai)-8E75B2?style=flat-square)
 ![Hosted on Cloud Run](https://img.shields.io/badge/Hosted_on-Google_Cloud_Run-EA4335?style=flat-square&logo=googlecloud&logoColor=white)
 
-**Author:** Anmol Dhingra (BITS Pilani, K. K. Birla Goa Campus)
+**Author:** Anmol Dhingra (BITS Pilani, K. K. Birla Goa Campus)  
+**Live App (Google Cloud Run):** [https://cscope-109661987957.asia-south1.run.app](https://cscope-109661987957.asia-south1.run.app) · **Repository:** [github.com/Anmol-Dhingra-22/CScope](https://github.com/Anmol-Dhingra-22/CScope)
 
 CScope AI turns **CScope**—a browser-based C learning environment and deterministic memory visualiser—into a context-aware, Socratic programming tutor powered by the **Gemini API** (`google-genai`) and hosted on **Google Cloud Run**.
 
