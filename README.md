@@ -1,0 +1,101 @@
+# CScope AI — Execution-Aware C Programming Tutor
+
+**Track:** Education · **Google Gemini 4 Sprints (Dec 2026)**  
+**Author:** Anmol Dhingra (BITS Pilani, K. K. Birla Goa Campus)
+
+CScope AI turns **CScope**—a browser-based C learning environment and deterministic memory visualiser—into a context-aware, Socratic programming tutor powered by the **Gemini API** (`google-genai`) and hosted on **Google Cloud Run**.
+
+> **Core Principle — Teach reasoning, not answer copying:**  
+> CScope's deterministic C interpreter (`lib/c-engine.js`) remains the single source of truth for execution state, stack frames, heap allocations, and pointer chains. Gemini acts as the tutor—grounding explanations and interactive multi-step visualisations in actual runtime state rather than guessing memory values.
+
+---
+
+## Baseline vs. New Gemini 4 Sprint Work
+
+To keep pre-existing work and sprint work completely transparent:
+
+| Directory / File | Status | Description |
+|---|---|---|
+| `Original/` | **Untouched Baseline** | Pre-sprint static CScope prototype (editor, deterministic JS C subset interpreter, 4 memory panels, 8 guided examples, practice questions, saved programs). |
+| `Gemini Sprint/` | **Sprint Frontend** | Enhanced CScope workspace adding `components/ai-chat.js` (compact floating chat + expandable right-hand AI workspace, Highlight & Ask, Markdown renderer) and `components/ai-visualiser.js` (trusted React + SVG multi-step concept & trace visualiser). |
+| `backend/app.py` | **New Sprint Backend** | FastAPI server serving `Gemini Sprint/` and `POST /api/chat` using the official `google-genai` SDK (`gemini-4-hydrogen` default), proxy-aware rate limiting, prompt-injection boundaries, fast text path, and strict Pydantic + trace ground-truth validation. |
+| `Dockerfile` | **New Cloud Run Config** | Production container serving frontend + API on `0.0.0.0:$PORT` (`8080`). |
+
+---
+
+## Key Capabilities
+
+1. **Trace-Aware Socratic Chat (`Milestone 1 & 2`)**
+   - Floating **CScope AI** launcher in the bottom-right opens a theme-aware chat panel without obscuring the code editor or memory explorer.
+   - Explicitly sends line-numbered C code, current execution step (`Step X/Y`), stack frames, variable/heap cells, console output, and pointer chains when `dirty=false`—and omits stale traces when the editor has unvisualised edits (`dirty=true`).
+2. **Highlight & Ask (`Milestone 2`)**
+   - Selecting lines in the C editor surfaces a contextual **Ask CScope AI (`LX–Y`)** pill that attaches the exact snippet and line range to the tutor prompt.
+3. **Expandable Interactive Visualisation Workspace (`Milestone 3`)**
+   - Asking to visualise pointers, arrays, heap blocks, or recursion smoothly expands CScope AI into the right-hand workspace alongside the live editor.
+   - Renders validated structured JSON through a trusted React + SVG engine (`pointer_flow`, `array_walk`, `stack_frames`)—**never** executing model-generated HTML or JavaScript.
+   - **Ground-Truth Verification:** Server-side validation cross-checks and snaps `live_trace` node addresses and values against CScope's actual execution trace, automatically downgrading hypothetical or mismatched diagrams to `Illustrative`.
+
+---
+
+## Architecture
+
+```text
+Browser (Gemini Sprint/)
+  CScope Editor + Deterministic C Engine (lib/c-engine.js)
+       │
+       │  Code + Selected Lines + Live Trace Snapshot & Timeline
+       ▼
+FastAPI Backend (backend/app.py on Google Cloud Run)
+       │  • Proxy-aware IP rate limiting (X-Forwarded-For)
+       │  • Untrusted student code framing & XSS/markup rejection
+       │  • Fast Markdown path vs. Constrained JSON Visualisation Schema
+       ▼
+Google Gemini API (google-genai SDK · gemini-4-hydrogen)
+       │
+       │  Pydantic-validated { reply, visualisation } + Trace Cross-Check
+       ▼
+Trusted CScope UI Renderer (ai-chat.js + ai-visualiser.js)
+```
+
+---
+
+## Local Setup
+
+### Prerequisites
+- Python 3.12+
+- A Gemini API key (`GEMINI_API_KEY`)
+
+### Run Locally
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
+
+cp .env.example .env
+# Edit .env and set GEMINI_API_KEY=your_real_key_here
+
+.venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8080 --reload
+```
+
+Open `http://127.0.0.1:8080` in your browser.
+
+---
+
+## Deploy to Google Cloud Run
+
+```bash
+gcloud run deploy cscope-ai \
+  --source . \
+  --region asia-south1 \
+  --allow-unauthenticated \
+  --set-env-vars GEMINI_MODEL=gemini-4-hydrogen,GEMINI_API_KEY="YOUR_KEY"
+```
+
+*(For production hardening, bind `GEMINI_API_KEY` via Google Cloud Secret Manager `--set-secrets=GEMINI_API_KEY=cscope-gemini-key:latest`.)*
+
+---
+
+## Limitations
+
+- **Educational C Subset:** CScope simulates a teaching subset of C (`int`, `char`, `size_t`, `void`, pointers/double pointers, 1D arrays, strings, `struct` definitions, functions/recursion up to 64 frames / 400 steps, `if/else`, `for/while`, `printf`, `scanf`, `malloc`, `calloc`, `free`, `strlen`) on deterministic 64-bit teaching addresses (`0x1000` stack, `0x10000000` heap). Unsupported C constructs (floats, globals, `switch`, `typedef`, 2D arrays) are explicitly flagged rather than guessed.
+- **Stateless Server:** Chat history lives in browser memory per session; CScope's original saved programs and practice progress persist in `localStorage`.

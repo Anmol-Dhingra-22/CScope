@@ -9,6 +9,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# OS & logs
+# OS, local agent skills & logs
 .DS_Store
 *.log
+.agents/

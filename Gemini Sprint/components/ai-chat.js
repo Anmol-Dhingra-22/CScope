@@ -343,7 +343,7 @@
     }
   ];
 
-  const VISUAL_INTENT_RE = /\b(visuali[sz]e|visuali[sz]ation|diagram|show\s+me\s+(?:how|what)|animate|draw|interactive\s+view|walk\s+me\s+through\s+visually)\b/i;
+  const VISUAL_INTENT_RE = /\b(visuali[sz]e|visuali[sz]ation|visually|diagram|draw|animate|illustrate|interactive\s+(?:view|walkthrough|diagram|trace)|show\s+me\s+what\s+happens\s+when)\b/i;
 
   // Shared state hook instantiated once in Home so compact <-> expanded transitions never lose state.
   function useAiTutor({
@@ -364,6 +364,7 @@
     const [vizStepMap, setVizStepMap] = useState({});
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
+    const [loadingViz, setLoadingViz] = useState(false);
     const [health, setHealth] = useState(null);
     const [attachedSelection, setAttachedSelection] = useState(null);
 
@@ -417,15 +418,26 @@
       setVizStepMap((prev) => ({ ...prev, [activeVizEntry.id]: nextIdx }));
     }, [activeVizEntry]);
 
+    const stepActiveViz = useCallback((delta) => {
+      const steps = activeVizEntry?.visualisation?.steps;
+      if (!Array.isArray(steps) || !steps.length) return;
+      setVizStepMap((prev) => {
+        const cur = prev[activeVizEntry.id] ?? 0;
+        const clamped = Math.max(0, Math.min(steps.length - 1, cur + delta));
+        return clamped === cur ? prev : { ...prev, [activeVizEntry.id]: clamped };
+      });
+    }, [activeVizEntry]);
+
     const expandToWorkspace = useCallback((targetMsgId = null, tab = null) => {
       if (targetMsgId) setActiveVizMsgId(targetMsgId);
-      setWorkspaceTab(tab || (targetMsgId || activeVizEntry ? "visualiser" : "visualiser"));
+      const defaultTab = (targetMsgId || activeVizEntry || messages.length === 0) ? "visualiser" : "chat";
+      setWorkspaceTab(tab || defaultTab);
       setExpanded(true);
       setOpen(true);
       if (view !== "workspace" && typeof setView === "function") {
         setView("workspace");
       }
-    }, [activeVizEntry, view, setView]);
+    }, [activeVizEntry, messages.length, view, setView]);
 
     const collapseToCompact = useCallback(() => {
       setExpanded(false);
@@ -451,6 +463,8 @@
       if (!text || loading) return;
 
       const preferViz = Boolean(options.preferVisualisation) || VISUAL_INTENT_RE.test(text);
+      const reqFilename = filename || "untitled.c";
+      const reqCode = code;
       const selectionPayload = attachedSelection
         ? {
             text: attachedSelection.text.slice(0, 8000),
@@ -473,7 +487,11 @@
       setMessages((prev) => [...prev, userTurn]);
       if (typeof overrideText !== "string") setInput("");
       setAttachedSelection(null);
+      if (expanded && !preferViz && !activeVizEntry) {
+        setWorkspaceTab("chat");
+      }
       setLoading(true);
+      setLoadingViz(preferViz);
 
       try {
         const res = await fetch("/api/chat", {
@@ -481,8 +499,8 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message: text,
-            code,
-            filename: filename || "untitled.c",
+            code: reqCode,
+            filename: reqFilename,
             dirty: Boolean(dirty),
             preferVisualisation: preferViz,
             selection: selectionPayload,
@@ -509,7 +527,9 @@
             role: "assistant",
             text: data.reply || "No response received.",
             visualisation: validatedViz,
-            visualisationFallback: hadVizFallback
+            visualisationFallback: hadVizFallback,
+            sourceFilename: reqFilename,
+            sourceCode: reqCode
           }
         ]);
 
@@ -533,6 +553,7 @@
         ]);
       } finally {
         setLoading(false);
+        setLoadingViz(false);
       }
     }, [
       input, loading, attachedSelection, messages, code, filename,
@@ -550,16 +571,31 @@
       return base;
     }, [filename, dirty, traceContext]);
 
-    // Highlighted C editor line corresponding to the active visualiser step (when Live Trace).
+    const currentFileLabel = filename || "untitled.c";
+    const isVizFileMismatch = Boolean(
+      activeVizEntry?.sourceFilename && activeVizEntry.sourceFilename !== currentFileLabel
+    );
+    const isVizCodeStale = Boolean(
+      !isVizFileMismatch &&
+      (dirty || (activeVizEntry?.sourceCode !== undefined && activeVizEntry.sourceCode !== code))
+    );
+
+    // Highlighted C editor line corresponding to the active visualiser step (only when same file & unedited Live Trace).
     const activeVizCodeLine = useMemo(() => {
-      if (!expanded || workspaceTab !== "visualiser" || !activeVizEntry?.visualisation || dirty) {
+      if (
+        !expanded ||
+        workspaceTab !== "visualiser" ||
+        !activeVizEntry?.visualisation ||
+        isVizFileMismatch ||
+        isVizCodeStale
+      ) {
         return null;
       }
       const viz = activeVizEntry.visualisation;
       if (viz.source !== "live_trace") return null;
       const idx = Math.max(0, Math.min(viz.steps.length - 1, activeVizStepIndex));
       return viz.steps[idx]?.line || null;
-    }, [expanded, workspaceTab, activeVizEntry, activeVizStepIndex, dirty]);
+    }, [expanded, workspaceTab, activeVizEntry, activeVizStepIndex, isVizFileMismatch, isVizCodeStale]);
 
     return {
       open,
@@ -575,15 +611,20 @@
       setActiveVizMsgId,
       activeVizStepIndex,
       setActiveVizStepIndex,
+      stepActiveViz,
       activeVizCodeLine,
+      isVizFileMismatch,
+      isVizCodeStale,
       input,
       setInput,
       loading,
+      loadingViz,
       health,
       attachedSelection,
       setAttachedSelection,
       contextSummary,
       filename,
+      code,
       dirty,
       expandToWorkspace,
       collapseToCompact,
@@ -661,7 +702,11 @@
                   m.visualisation.source === "live_trace" ? "LIVE TRACE VISUALISATION" : "ILLUSTRATIVE VISUALISATION"
                 ),
                 h("strong", null, m.visualisation.title),
-                h("small", null, `${m.visualisation.steps.length} interactive steps`)
+                h("small", null,
+                  m.sourceFilename
+                    ? `${m.sourceFilename} · ${m.visualisation.steps.length} interactive steps`
+                    : `${m.visualisation.steps.length} interactive steps`
+                )
               ),
               h("span", { className: "ai-msg-viz-open" }, "Explore", h(ArrowRight, { size: 14 }))
             ),
@@ -737,7 +782,7 @@
           loading,
           expanded: false,
           onReset: resetChat,
-          onToggleExpand: () => expandToWorkspace(null, "visualiser"),
+          onToggleExpand: () => expandToWorkspace(),
           onMinimise: minimiseAll
         })
       ),
@@ -803,7 +848,8 @@
     const {
       workspaceTab, setWorkspaceTab, messages, vizMessages,
       activeVizEntry, setActiveVizMsgId, activeVizStepIndex, setActiveVizStepIndex,
-      input, setInput, loading, health, attachedSelection, setAttachedSelection,
+      isVizFileMismatch, isVizCodeStale,
+      input, setInput, loading, loadingViz, health, attachedSelection, setAttachedSelection,
       contextSummary, filename, dirty, collapseToCompact, minimiseAll, resetChat, sendMessage
     } = tutor;
 
@@ -913,7 +959,17 @@
                   stepIndex: activeVizStepIndex,
                   onStepChange: setActiveVizStepIndex,
                   onSelectAddress,
-                  onJumpTraceStep
+                  onJumpTraceStep,
+                  sourceFilename: activeVizEntry?.sourceFilename || null,
+                  currentFilename: filename || "untitled.c",
+                  isCodeStale: isVizCodeStale,
+                  layoutTrigger: showReplyNote,
+                  onVisualiseCurrent: isVizFileMismatch && !loading
+                    ? () => sendMessage(
+                        `Show me an interactive step-by-step visualisation of ${filename || "this program"}.`,
+                        { preferVisualisation: true }
+                      )
+                    : null
                 }),
                 latestAssistantMsg && latestAssistantMsg.id !== activeVizEntry?.id && h("div", {
                   className: `ai-latest-reply-card ${latestAssistantMsg.error ? "is-error" : ""}`
@@ -930,7 +986,7 @@
                 )
               )
             : h("div", { className: "ai-stage-empty" },
-                loading
+                loading && loadingViz
                   ? h("div", { className: "ai-stage-loading" },
                       h("span", { className: "ai-badge" }, h(CScopeLogoIcon, { size: 17 })),
                       h("strong", null, "Building interactive memory walkthrough…"),

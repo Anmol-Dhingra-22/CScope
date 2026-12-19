@@ -5363,7 +5363,50 @@ kbd {
   line-height: 1.38;
 }
 
-/* Live Trace vs Illustrative Badge */
+/* Live Trace vs Illustrative & File Badges */
+.ai-viz-badges {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ai-viz-file-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+.ai-viz-file-pill.is-mismatch {
+  border-color: var(--viz-heap-border);
+  background: var(--viz-heap-bg);
+  color: var(--viz-heap-ink);
+}
+.ai-viz-context-banner {
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--viz-heap-bg);
+  color: var(--viz-heap-ink);
+  font-size: 11.5px;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ai-viz-context-banner code {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+}
 .ai-viz-source-badge {
   flex-shrink: 0;
   display: inline-flex;
@@ -5655,8 +5698,6 @@ kbd {
   border: 1px dashed var(--border);
   background: var(--surface);
   width: max-content;
-  max-width: 100%;
-  overflow-x: auto;
 }
 
 /* Stack Frames Mode */

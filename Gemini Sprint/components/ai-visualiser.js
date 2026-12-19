@@ -198,13 +198,23 @@
     stepIndex = 0,
     onStepChange,
     onSelectAddress,
-    onJumpTraceStep
+    onJumpTraceStep,
+    sourceFilename = null,
+    currentFilename = null,
+    isCodeStale = false,
+    layoutTrigger = null,
+    onVisualiseCurrent = null
   }) {
     const viz = useMemo(() => normaliseVisualisation(visualisation), [visualisation]);
     const [selectedNodeId, setSelectedNodeId] = useState(null);
     const [svgArrows, setSvgArrows] = useState([]);
     const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
     const canvasRef = useRef(null);
+
+    const isFileMismatch = Boolean(
+      sourceFilename && currentFilename && sourceFilename !== currentFilename
+    );
+    const canSyncLive = Boolean(viz?.source === "live_trace" && !isFileMismatch && !isCodeStale);
 
     const safeIndex = viz ? Math.max(0, Math.min(viz.steps.length - 1, stepIndex)) : 0;
     const step = viz ? viz.steps[safeIndex] : null;
@@ -223,11 +233,11 @@
 
     const handleSelectNode = useCallback((node) => {
       setSelectedNodeId(node.id);
-      if (typeof onSelectAddress === "function" && viz?.source === "live_trace") {
+      if (typeof onSelectAddress === "function" && canSyncLive) {
         const numericAddr = parseHexAddress(node.address);
         if (numericAddr !== null) onSelectAddress(numericAddr);
       }
-    }, [onSelectAddress, viz]);
+    }, [onSelectAddress, canSyncLive]);
 
     // Categorise current step's structure for clean spatial layout.
     const layout = useMemo(() => {
@@ -415,20 +425,35 @@
     useLayoutEffect(() => {
       recomputeArrows();
       const raf = requestAnimationFrame(recomputeArrows);
-      return () => cancelAnimationFrame(raf);
-    }, [recomputeArrows, safeIndex]);
+      // Re-measure after workspace split transition (240ms) settles.
+      const settleTimer = setTimeout(recomputeArrows, 260);
+      return () => {
+        cancelAnimationFrame(raf);
+        clearTimeout(settleTimer);
+      };
+    }, [recomputeArrows, safeIndex, layoutTrigger, isFileMismatch, isCodeStale]);
 
     useEffect(() => {
       const container = canvasRef.current;
       if (!container) return;
+      const onScroll = () => recomputeArrows();
+      container.addEventListener("scroll", onScroll, { passive: true });
+
+      let ro = null;
       if (typeof ResizeObserver === "function") {
-        const ro = new ResizeObserver(() => recomputeArrows());
+        ro = new ResizeObserver(() => recomputeArrows());
         ro.observe(container);
-        return () => ro.disconnect();
+        const innerStage = container.querySelector(".ai-viz-columns, .ai-viz-array-stage, .ai-viz-frames-stage");
+        if (innerStage) ro.observe(innerStage);
+      } else {
+        window.addEventListener("resize", recomputeArrows);
       }
-      window.addEventListener("resize", recomputeArrows);
-      return () => window.removeEventListener("resize", recomputeArrows);
-    }, [recomputeArrows]);
+      return () => {
+        container.removeEventListener("scroll", onScroll);
+        if (ro) ro.disconnect();
+        else window.removeEventListener("resize", recomputeArrows);
+      };
+    }, [recomputeArrows, safeIndex]);
 
     if (!viz || !step || !layout) {
       return h("div", { className: "ai-viz-empty" },
@@ -488,21 +513,9 @@
 
     return h("div", {
       className: "ai-visualiser",
-      tabIndex: 0,
-      onKeyDown: (e) => {
-        if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target?.tagName)) return;
-        if (e.key === "ArrowLeft") {
-          e.preventDefault();
-          e.stopPropagation();
-          goStep(safeIndex - 1);
-        } else if (e.key === "ArrowRight") {
-          e.preventDefault();
-          e.stopPropagation();
-          goStep(safeIndex + 1);
-        }
-      }
+      tabIndex: 0
     },
-      /* 1. Visualisation Title + Live Trace / Illustrative Badge */
+      /* 1. Visualisation Title + File & Source Badges */
       h("div", { className: "ai-viz-header" },
         h("div", { className: "ai-viz-title-wrap" },
           h("span", { className: "ai-viz-icon" }, h(TemplateIcon, { size: 16 })),
@@ -511,14 +524,41 @@
             viz.summary && h("p", { className: "ai-viz-summary" }, viz.summary)
           )
         ),
-        h("span", {
-          className: `ai-viz-source-badge ${viz.source === "live_trace" ? "is-live" : "is-illustrative"}`,
-          title: viz.source === "live_trace"
-            ? "Values and addresses come directly from CScope's execution trace"
-            : "Conceptual walkthrough (not bound to a live execution trace)"
-        },
-          h("span", { className: "ai-viz-source-dot" }),
-          viz.source === "live_trace" ? "Live Trace" : "Illustrative"
+        h("div", { className: "ai-viz-badges" },
+          sourceFilename && h("span", {
+            className: `ai-viz-file-pill ${isFileMismatch ? "is-mismatch" : ""}`,
+            title: `Generated for ${sourceFilename}`
+          }, sourceFilename),
+          h("span", {
+            className: `ai-viz-source-badge ${viz.source === "live_trace" ? "is-live" : "is-illustrative"}`,
+            title: viz.source === "live_trace"
+              ? "Values and addresses verified against CScope's execution trace"
+              : "Conceptual walkthrough (not bound to a live execution trace)"
+          },
+            h("span", { className: "ai-viz-source-dot" }),
+            viz.source === "live_trace" ? "Live Trace" : "Illustrative"
+          )
+        )
+      ),
+
+      /* Context Banner if user switched files or edited code since generating this walkthrough */
+      isFileMismatch && h("div", { className: "ai-viz-context-banner is-mismatch" },
+        h("span", null,
+          "Generated for ",
+          h("code", null, sourceFilename),
+          " — editor is now showing ",
+          h("code", null, currentFilename),
+          "."
+        ),
+        typeof onVisualiseCurrent === "function" && h("button", {
+          type: "button",
+          className: "ai-viz-sync-btn",
+          onClick: onVisualiseCurrent
+        }, `Visualise ${currentFilename} →`)
+      ),
+      !isFileMismatch && viz.source === "live_trace" && isCodeStale && h("div", { className: "ai-viz-context-banner" },
+        h("span", null,
+          "Editor code changed after this walkthrough was created — click Visualise above or ask for an updated walkthrough to refresh addresses."
         )
       ),
 
@@ -581,7 +621,7 @@
         step.codeSnippet && h("code", { className: "ai-viz-code-snippet" },
           typeof Highlight === "function" ? h(Highlight, { code: step.codeSnippet }) : step.codeSnippet
         ),
-        viz.source === "live_trace" && step.traceStep && typeof onJumpTraceStep === "function" && h("button", {
+        canSyncLive && step.traceStep && typeof onJumpTraceStep === "function" && h("button", {
           type: "button",
           className: "ai-viz-sync-btn",
           onClick: () => onJumpTraceStep(step.traceStep - 1),

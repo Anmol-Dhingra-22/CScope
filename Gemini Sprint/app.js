@@ -290,16 +290,19 @@
           setSaveName(filename);
           setSaveOpen(true);
         }
-        if (!isInput && !help && !saveOpen && view === "workspace") {
+        if (!e.defaultPrevented && !isInput && !help && !saveOpen && view === "workspace") {
+          const aiVizActive = aiTutor.expanded && aiTutor.workspaceTab === "visualiser" && Boolean(aiTutor.activeVizEntry?.visualisation);
           if (e.key === "ArrowRight") {
             e.preventDefault();
-            step(1);
+            if (aiVizActive) aiTutor.stepActiveViz(1);
+            else step(1);
           }
           if (e.key === "ArrowLeft") {
             e.preventDefault();
-            step(-1);
+            if (aiVizActive) aiTutor.stepActiveViz(-1);
+            else step(-1);
           }
-          if (e.code === "Space" && !["BUTTON", "A"].includes(e.target?.tagName)) {
+          if (e.code === "Space" && !aiTutor.expanded && !["BUTTON", "A"].includes(e.target?.tagName)) {
             e.preventDefault();
             run();
           }
