@@ -1,12 +1,35 @@
 # CScope AI — Execution-Aware C Programming Tutor
 
-**Track:** Education · **Google Gemini 4 Sprints (Dec 2026)**  
+![Gemini 4 Sprints](https://img.shields.io/badge/Google_Gemini_4_Sprints-Dec_2026-4285F4?style=flat-square&logo=google&logoColor=white)
+![Track: Education](https://img.shields.io/badge/Track-Education-34A853?style=flat-square)
+![Model: Gemini 4](https://img.shields.io/badge/Powered_by-Gemini_API_(google--genai)-8E75B2?style=flat-square)
+![Hosted on Cloud Run](https://img.shields.io/badge/Hosted_on-Google_Cloud_Run-EA4335?style=flat-square&logo=googlecloud&logoColor=white)
+
 **Author:** Anmol Dhingra (BITS Pilani, K. K. Birla Goa Campus)
 
 CScope AI turns **CScope**—a browser-based C learning environment and deterministic memory visualiser—into a context-aware, Socratic programming tutor powered by the **Gemini API** (`google-genai`) and hosted on **Google Cloud Run**.
 
 > **Core Principle — Teach reasoning, not answer copying:**  
 > CScope's deterministic C interpreter (`lib/c-engine.js`) remains the single source of truth for execution state, stack frames, heap allocations, and pointer chains. Gemini acts as the tutor—grounding explanations and interactive multi-step visualisations in actual runtime state rather than guessing memory values.
+
+---
+
+## Product Tour
+
+### 1. Live Trace-Aware Socratic Tutor & Graduated Hints
+Step through C code line by line while **CScope AI** reads the active execution snapshot (`Step X/Y`, stack frames, exact memory addresses like `0x1000`, pointer chains, and `stdout`) to deliver Socratic nudges (`Hint 1/3` → `Hint 2/3` → `Hint 3/3`), **Predict Next Step** checks, and **Highlight & Ask** explanations.
+
+![CScope Workspace with Live Trace-Aware Socratic Tutor](docs/screenshots/01-workspace-tutor.png)
+
+### 2. Expandable Interactive Memory Visualiser (`LIVE TRACE` Verified)
+Ask CScope AI to *visualise* pointers, arrays, heap allocations, or stack frames and it expands smoothly into a side-by-side workspace—rendering Pydantic-validated structured JSON through a trusted React + SVG engine whose node addresses and values are cross-checked against CScope's live trace.
+
+![CScope AI Expandable Interactive SVG Memory Visualiser](docs/screenshots/02-interactive-visualiser.png)
+
+### 3. Transparent Concept Mastery & Study Profile
+Tracks factual practice & Guided Learning evidence strictly separately from student self-reported confidence across 6 core C topics (`Pointers`, `Strings`, `Arrays`, `Structures`, `Heap`, `Functions`), with one-click **Practise with AI** handoffs and full browser-local reset control.
+
+![CScope Transparent Concept Mastery & Study Profile](docs/screenshots/03-concept-profile.png)
 
 ---
 
@@ -19,6 +42,7 @@ To keep pre-existing work and sprint work completely transparent:
 | `Original/` | **Untouched Baseline** | Pre-sprint static CScope prototype (editor, deterministic JS C subset interpreter, 4 memory panels, 8 guided examples, practice questions, saved programs). |
 | `Post Gemini Sprint/` | **Sprint Frontend** | Enhanced CScope workspace adding `components/ai-chat.js` (compact floating chat + expandable right-hand AI workspace, Highlight & Ask, Predict Next Step, Progressive Hints, Related Concepts, Markdown renderer), `components/ai-visualiser.js` (trusted React + SVG multi-step concept & trace visualiser), and `components/concept-profile.js` (transparent browser-local Concept Mastery & Study Profile). |
 | `backend/app.py` | **New Sprint Backend** | FastAPI server serving `Post Gemini Sprint/` and `POST /api/chat` using the official `google-genai` SDK (`gemini-4-hydrogen` default), proxy-aware rate limiting, prompt-injection boundaries, fast text path, and strict Pydantic + trace ground-truth validation. |
+| `docs/screenshots/` | **Documentation** | Product walkthrough screenshots embedded in `README.md`. |
 | `Dockerfile` | **New Cloud Run Config** | Production container serving frontend + API on `0.0.0.0:$PORT` (`8080`). |
 
 ---

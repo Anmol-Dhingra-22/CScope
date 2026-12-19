@@ -8,4 +8,6 @@ __pycache__
 .DS_Store
 Original
 private
+docs
+README.md
 .agents
