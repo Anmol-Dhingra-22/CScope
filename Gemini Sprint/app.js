@@ -19,7 +19,7 @@
   const { PointerChains, buildPointerChains } = CScope;
   const { bracketEdit } = CScope;
   const { useTraceChanges } = CScope;
-  const { AiChat, SparkleIcon } = CScope;
+  const { useAiTutor, AiCompactOverlay, AiExpandedWorkspace, CScopeLogoIcon, SparkleIcon } = CScope;
 
   // Local file origins in some browsers lack randomUUID.
   function newProgramId() {
@@ -70,6 +70,35 @@
     }, [waitingForInput, consoleTab, state?.output]);
     const displayedError = !dirty && trace.error && (!trace.steps.length || index === trace.steps.length - 1);
     const pointerChains = useMemo(() => state ? buildPointerChains(state) : [], [state]);
+    const aiTraceTimeline = useMemo(() => {
+      if (dirty || !trace.steps.length) return [];
+      const total = trace.steps.length;
+      const indices = total <= 32
+        ? Array.from({ length: total }, (_, idx) => idx)
+        : Array.from(new Set(
+            Array.from({ length: 32 }, (_, k) => Math.round((k * (total - 1)) / 31))
+          )).sort((a, b) => a - b);
+
+      return indices.map((sIdx) => {
+        const snap = trace.steps[sIdx];
+        const snapChains = buildPointerChains(snap).slice(0, 10).map(({ nodes, endpoint }) => {
+          const base = nodes.map((n) => `${n.name}=${displayCell(n)}`).join(" -> ");
+          return endpoint ? `${base} -> [${endpoint.label}]` : base;
+        });
+        return {
+          stepNumber: sIdx + 1,
+          line: snap.line || null,
+          message: String(snap.message ?? "").slice(0, 260),
+          frames: (snap.frames ?? []).slice(0, 20).map((f) => f.name),
+          cells: (snap.cells ?? [])
+            .filter((c) => c.region !== "literal")
+            .slice(0, 40)
+            .map((c) => `${c.name}(${typeName(c.type)})@${hex(c.address)}=${displayCell(c)}${snap.changed?.includes(c.address) ? "*" : ""}${c.freed ? "[freed]" : ""}`),
+          pointerChains: snapChains
+        };
+      });
+    }, [dirty, trace]);
+
     const aiTraceContext = useMemo(() => {
       if (dirty) return null;
       return {
@@ -104,9 +133,36 @@
             .map((n) => `${n.name} (${typeName(n.type)}, addr ${hex(n.address)} = ${displayCell(n)})`)
             .join(" -> ");
           return endpoint ? `${chainStr} -> [${endpoint.label}]` : chainStr;
-        })
+        }),
+        timeline: aiTraceTimeline
       };
-    }, [dirty, trace, index, state, displayedError, waitingForInput, pointerChains]);
+    }, [dirty, trace, index, state, displayedError, waitingForInput, pointerChains, aiTraceTimeline]);
+
+    const aiTutor = useAiTutor({
+      code,
+      filename,
+      dirty,
+      traceContext: aiTraceContext,
+      pendingSelection: pendingAiSelection,
+      onConsumeSelection: consumeAiSelection,
+      view,
+      setView
+    });
+    const [explorerPeek, setExplorerPeek] = useState(false);
+    useEffect(() => {
+      setExplorerPeek(false);
+    }, [aiTutor.expanded]);
+    const explorerCompact = aiTutor.expanded && !explorerPeek;
+    const [expandedRendered, setExpandedRendered] = useState(false);
+    useEffect(() => {
+      if (aiTutor.expanded) {
+        setExpandedRendered(true);
+        return;
+      }
+      if (!expandedRendered) return;
+      const timer = setTimeout(() => setExpandedRendered(false), 240);
+      return () => clearTimeout(timer);
+    }, [aiTutor.expanded, expandedRendered]);
     const syncEditorSelection = useCallback(() => {
       const el = editorRef.current;
       if (!el) {
@@ -329,18 +385,19 @@
     useEffect(() => {
       window.scrollTo({ top: 0, behavior: "instant" });
     }, [view]);
+    const targetScrollLine = aiTutor.activeVizCodeLine || activeLine;
     useEffect(() => {
       const el = editorRef.current;
-      if (!el || !activeLine || dirty) return;
+      if (!el || !targetScrollLine || dirty) return;
       const styles = getComputedStyle(el);
       const lineHeight = parseFloat(styles.lineHeight);
-      const top = (activeLine - 1) * lineHeight + parseFloat(styles.paddingTop);
+      const top = (targetScrollLine - 1) * lineHeight + parseFloat(styles.paddingTop);
       if (top < el.scrollTop + 15 || top + lineHeight > el.scrollTop + el.clientHeight - 15) {
         el.scrollTop = Math.max(0, top - el.clientHeight / 2);
         if (preRef.current) preRef.current.scrollTop = el.scrollTop;
         if (lineRef.current) lineRef.current.scrollTop = el.scrollTop;
       }
-    }, [activeLine, dirty, view]);
+    }, [targetScrollLine, dirty, view]);
     const currentExample = examples.find((e) => e.code === code);
     const filteredExamples = examples.filter((e) => (topic === "All topics" || e.topic === topic) && `${e.title} ${e.description} ${e.topic}`.toLowerCase().includes(search.toLowerCase()));
     return h("div", { className: "app-shell" }, h("header", { className: "topbar" }, h("button", { className: "brand", onClick: () => setView("workspace"), "aria-label": "CScope home" },
@@ -375,11 +432,19 @@
         h("span", { className: "credit-line" }, "by Anmol Dhingra")
       ),
       h("span", { className: "version" }, "v1.2")
-    )), h("main", { ref: workspaceRef, className: view === "workspace" ? "workspace-main" : void 0 }, view === "workspace" && h(React.Fragment, null, h("div", { className: "workspace-heading" },
+    )), h("main", {
+      ref: workspaceRef,
+      className: view === "workspace" ? `workspace-main ${aiTutor.expanded ? "ai-workspace-mode" : ""}` : void 0
+    }, view === "workspace" && h(React.Fragment, null, h("div", { className: "workspace-heading" },
       h("h1", null, "Less guessing. ", h("span", null, "More understanding.")),
       h("p", null, "Write C. Explore it one step at a time.")
     ), h("section", {
-      className: `playback explorer ${displayedError ? "playback-error" : ""} ${dirty ? "explorer-dirty" : ""}`,
+      className: [
+        "playback explorer",
+        displayedError && "playback-error",
+        dirty && "explorer-dirty",
+        explorerCompact && "explorer-compact"
+      ].filter(Boolean).join(" "),
       "aria-label": "Line-by-line explorer"
     }, h("div", { className: "explorer-top" },
       h("div", { className: "explorer-heading" },
@@ -391,10 +456,19 @@
           )
         )
       ),
-      h("button", { className: "button primary explorer-build", onClick: visualise },
-        h(Play, { size: 14, fill: "currentColor" }),
-        "Visualise",
-        h("span", { className: "keycap" }, "⌘ ↵")
+      h("div", { className: "explorer-top-actions" },
+        h("button", { className: "button primary explorer-build", onClick: visualise },
+          h(Play, { size: 14, fill: "currentColor" }),
+          "Visualise",
+          h("span", { className: "keycap" }, "⌘ ↵")
+        ),
+        aiTutor.expanded && h("button", {
+          type: "button",
+          className: "explorer-peek-btn is-open",
+          onClick: () => setExplorerPeek(false),
+          title: "Minimise Line-by-line explorer",
+          "aria-label": "Minimise Line-by-line explorer"
+        }, h(ChevronDown, { size: 16 }))
       )
     ), h("div", { className: "explorer-stepbar" },
       h("div", { className: "playback-controls" },
@@ -448,11 +522,29 @@
         h("span", null,
           dirty ? "Visualise your changes to enable playback." : displayedError ? trace.error : state?.message ?? trace.error ?? "Ready to visualise."
         )
+      ),
+      explorerCompact && h("div", { className: "explorer-compact-actions" },
+        h("button", {
+          type: "button",
+          className: "button primary explorer-build explorer-compact-build",
+          onClick: visualise,
+          title: "Visualise code (Cmd/Ctrl + Enter)"
+        },
+          h(Play, { size: 12, fill: "currentColor" }),
+          "Visualise"
+        ),
+        h("button", {
+          type: "button",
+          className: "explorer-peek-btn",
+          onClick: () => setExplorerPeek(true),
+          title: "Expand Line-by-line explorer",
+          "aria-label": "Expand Line-by-line explorer"
+        }, h(ChevronDown, { size: 16 }))
       )
     ), h("input", { className: "trace-progress", type: "range", "aria-label": "Execution step", min: 0, max: Math.max(0, trace.steps.length - 1), value: dirty || !trace.steps.length ? 0 : index, disabled: dirty || !trace.steps.length, onChange: (e) => {
       setPlaying(false);
       setIndex(Number(e.target.value));
-    } })), h("div", { className: "workspace-grid" }, h("section", { className: "editor-card" }, h("div", { className: "editor-toolbar" }, h("div", { className: "file-tab" },
+    } })), h("div", { className: `workspace-grid ${aiTutor.expanded ? "ai-workspace-active" : ""}` }, h("section", { className: "editor-card" }, h("div", { className: "editor-toolbar" }, h("div", { className: "file-tab" },
       h(FileCode2, { size: 16 }),
       h("span", null, filename),
       h("span",
@@ -475,18 +567,31 @@
         examples.map((e) => h("button", { key: e.id, onClick: () => replaceProgram(e.code, e.file) }, e.title, h("small", null, e.topic)))
       )
     ))), h("div", { className: "code-area" }, h("div", { className: "line-numbers", ref: lineRef },
-      code.split("\n").map((_, i) => h("div", { className: !dirty && activeLine === i + 1 ? "active-line" : "", key: i },
-        !dirty && activeLine === i + 1 && h("span", { className: "execution-caret" }, "›"),
-        i + 1
-      ))
+      code.split("\n").map((_, i) => {
+        const isExecLine = !dirty && activeLine === i + 1;
+        const isAiVizLine = !dirty && !isExecLine && aiTutor.activeVizCodeLine === i + 1;
+        return h("div", {
+          className: [isExecLine && "active-line", isAiVizLine && "ai-focus-line"].filter(Boolean).join(" "),
+          key: i
+        },
+          isExecLine && h("span", { className: "execution-caret" }, "›"),
+          i + 1
+        );
+      })
     ), h("pre", { ref: preRef, "aria-hidden": "true", className: "code-highlight" },
-      codeLines.map((tokens, i) => h("div", {
-        "data-trace-always": !dirty && activeLine === i + 1 && !displayedError ? "" : void 0,
-        className: !dirty && activeLine === i + 1 ? displayedError ? "error-code-line" : "current-code-line" : "",
-        key: i
-      },
-        h(HighlightLine, { tokens })
-      ))
+      codeLines.map((tokens, i) => {
+        const isExecLine = !dirty && activeLine === i + 1;
+        const isAiVizLine = !dirty && !isExecLine && aiTutor.activeVizCodeLine === i + 1;
+        return h("div", {
+          "data-trace-always": isExecLine && !displayedError ? "" : void 0,
+          className: isExecLine
+            ? displayedError ? "error-code-line" : "current-code-line"
+            : isAiVizLine ? "ai-focus-code-line" : "",
+          key: i
+        },
+          h(HighlightLine, { tokens })
+        );
+      })
     ), h("textarea", { ref: editorRef, "aria-label": "C code editor", spellCheck: false, autoCapitalize: "off", autoComplete: "off", autoCorrect: "off", value: code, onScroll: scrollEditor, onSelect: syncEditorSelection, onMouseUp: syncEditorSelection, onKeyUp: syncEditorSelection, onChange: (e) => updateCode(e.target.value), onKeyDown: (e) => {
       if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
@@ -501,7 +606,7 @@
       onClick: () => setPendingAiSelection({ ...editorSelection, id: Date.now() }),
       title: "Ask CScope AI about the highlighted lines"
     },
-      h(SparkleIcon, { size: 13 }),
+      h(CScopeLogoIcon, { size: 15 }),
       h("span", null, "Ask CScope AI"),
       h("span", { className: "editor-ask-lines" },
         editorSelection.startLine === editorSelection.endLine
@@ -547,7 +652,7 @@
         }
       ),
       h("button", { type: "submit", className: "button soft" }, "Send")
-    ))), h("div", { className: "visualisation-area" }, h("div", { className: "visualisation-header" },
+    ))), h("div", { className: "workspace-right-slot" }, h("div", { className: `visualisation-area ${aiTutor.expanded ? "is-occluded" : "is-active"}` }, h("div", { className: "visualisation-header" },
       h("h2", null,
         h("span", { className: `status-dot ${playing ? "pulse" : ""}` }),
         dirty ? "Ready when you are" : "Memory, made visible"
@@ -694,7 +799,17 @@
         h("span", { className: "legend-dot purple" }),
         "Pointer"
       )
-    )))), h("div", { className: "learning-note" },
+    ))), (aiTutor.expanded || expandedRendered) && h(AiExpandedWorkspace, {
+      tutor: aiTutor,
+      closing: !aiTutor.expanded,
+      onSelectAddress: setSelectedAddress,
+      onJumpTraceStep: (targetIdx) => {
+        if (!dirty && trace.steps.length) {
+          setPlaying(false);
+          setIndex(Math.max(0, Math.min(trace.steps.length - 1, targetIdx)));
+        }
+      }
+    }))), h("div", { className: "learning-note" },
       h("span", { className: "bulb-icon" }, h(Lightbulb, { size: 18 })),
       h("div", null,
         h("strong", null, currentExample ? "A small thing to notice" : "Make a prediction first"),
@@ -949,13 +1064,8 @@
           h("span", null, h("kbd", null, "⌘ / Ctrl S"), " Save")
         )
       )
-    ), h(AiChat, {
-      code,
-      filename,
-      dirty,
-      traceContext: aiTraceContext,
-      pendingSelection: pendingAiSelection,
-      onConsumeSelection: consumeAiSelection
+    ), !(view === "workspace" && aiTutor.expanded) && h(AiCompactOverlay, {
+      tutor: aiTutor
     }));
   }
 
