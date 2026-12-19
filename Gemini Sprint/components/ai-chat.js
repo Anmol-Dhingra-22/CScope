@@ -448,6 +448,8 @@
     traceContext,
     nextStepInfo,
     currentTopic,
+    learnerSummary,
+    onTutorSignal,
     onJumpTraceStep,
     onVisualise,
     pendingSelection,
@@ -586,6 +588,10 @@
       const preferViz = Boolean(options.preferVisualisation) || (!isFastGuided && VISUAL_INTENT_RE.test(text));
       const reqFilename = filename || "untitled.c";
       const reqCode = code;
+      const profileNote = reqMode === "chat" && learnerSummary && text.length < 1550
+        ? `\n\n[Student study profile (browser-local): ${learnerSummary}. Tailor explanation depth and examples accordingly without claiming unverified mastery.]`
+        : "";
+      const apiMessage = (text + profileNote).slice(0, 1980);
       const selectionPayload = attachedSelection && reqMode === "chat"
         ? {
             text: attachedSelection.text.slice(0, 8000),
@@ -620,7 +626,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            message: text,
+            message: apiMessage,
             code: reqCode,
             filename: reqFilename,
             dirty: Boolean(dirty),
@@ -685,7 +691,7 @@
       }
     }, [
       input, loading, attachedSelection, messages, code, filename,
-      dirty, traceContext, view, setView, expanded, activeVizEntry
+      dirty, traceContext, learnerSummary, view, setView, expanded, activeVizEntry
     ]);
 
     const submitPrediction = useCallback(() => {
@@ -707,6 +713,12 @@
         nextCodeLine: nextStepInfo.nextCodeLine || "",
         sourceCode: code
       };
+      const activeTopic = typeof CScope.inferProgramTopic === "function"
+        ? CScope.inferProgramTopic(code, currentTopic)
+        : currentTopic;
+      if (activeTopic && typeof onTutorSignal === "function") {
+        onTutorSignal(activeTopic, "prediction");
+      }
       const lineRef = nextStepInfo.nextLine ? ` (Line ${nextStepInfo.nextLine})` : "";
       setPredictOpen(false);
       setPredictInput("");
@@ -716,12 +728,18 @@
         predictMeta,
         userBadge: `Predict Step ${nextStepInfo.fromStep} → ${nextStepInfo.toStep}`
       });
-    }, [predictInput, loading, nextStepInfo, code, sendMessage]);
+    }, [predictInput, loading, nextStepInfo, code, currentTopic, onTutorSignal, sendMessage]);
 
     const requestHint = useCallback((explicitLevel = null) => {
       if (loading) return;
       const lvl = explicitLevel ? Math.max(1, Math.min(3, explicitLevel)) : (hintLevel >= 3 ? 3 : hintLevel + 1);
       setHintLevel(lvl);
+      const activeTopic = typeof CScope.inferProgramTopic === "function"
+        ? CScope.inferProgramTopic(code, currentTopic)
+        : currentTopic;
+      if (activeTopic && typeof onTutorSignal === "function") {
+        onTutorSignal(activeTopic, "hint");
+      }
       const stepTarget = nextStepInfo?.available
         ? `Step ${nextStepInfo.toStep}${nextStepInfo.nextLine ? ` (Line ${nextStepInfo.nextLine}: \`${nextStepInfo.nextCodeLine}\`)` : ""}`
         : traceContext?.line
@@ -738,7 +756,24 @@
         hintLevel: lvl,
         userBadge: `Hint ${lvl}/3`
       });
-    }, [loading, hintLevel, nextStepInfo, traceContext, filename, sendMessage]);
+    }, [loading, hintLevel, nextStepInfo, traceContext, filename, code, currentTopic, onTutorSignal, sendMessage]);
+
+    const startTopicPractice = useCallback((topic, missedQuestion = null) => {
+      if (!topic || loading) return;
+      if (view !== "workspace") {
+        setExpanded(false);
+      } else if (expanded) {
+        setWorkspaceTab("chat");
+      }
+      setOpen(true);
+      const prompt = missedQuestion?.questionTitle
+        ? `I missed the "${missedQuestion.questionTitle}" practice question on ${topic} (\`${missedQuestion.snippet.replace(/\s+/g, " ").trim()}\`). Help me reason through ${topic} step by step and give me a quick follow-up check.`
+        : `Help me practise ${topic} step by step using a small CScope-compatible C example or prediction question.`;
+      sendMessage(prompt, {
+        mode: "chat",
+        userBadge: `Practice · ${topic}`
+      });
+    }, [loading, view, expanded, sendMessage]);
 
     const contextSummary = useMemo(() => {
       const base = filename || "untitled.c";
@@ -815,6 +850,7 @@
       hintLevel,
       submitPrediction,
       requestHint,
+      startTopicPractice,
       onJumpTraceStep,
       onVisualise,
       filename,

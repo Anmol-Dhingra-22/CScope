@@ -19,6 +19,11 @@
   const { PointerChains, buildPointerChains } = CScope;
   const { bracketEdit } = CScope;
   const { useTraceChanges } = CScope;
+  const {
+    useLearningProfile,
+    ConceptProfileCard,
+    buildLearnerProfileSummary
+  } = CScope;
   const { useAiTutor, AiCompactOverlay, AiExpandedWorkspace, CScopeLogoIcon, SparkleIcon } = CScope;
 
   // Local file origins in some browsers lack randomUUID.
@@ -45,6 +50,14 @@
     const [saved, setSaved] = useState([]), [programId, setProgramId] = useState(null), [saveOpen, setSaveOpen] = useState(false), [saveName, setSaveName] = useState("pointers.c");
     const [help, setHelp] = useState(false), [toast, setToast] = useState(""), [search, setSearch] = useState(""), [topic, setTopic] = useState("All topics");
     const [answers, setAnswers] = useState({}), [selectedAddress, setSelectedAddress] = useState(null), [speed, setSpeed] = useState(1100), [showBytes, setShowBytes] = useState(false), [ready, setReady] = useState(false);
+    const {
+      profile: learningProfile,
+      setTopicConfidence,
+      recordPracticeAttempt,
+      recordTutorInteraction,
+      toggleProfileCollapsed,
+      resetLearningProfile
+    } = useLearningProfile();
     const [consoleTab, setConsoleTab] = useState("Output"), [exampleMenu, setExampleMenu] = useState(false);
     const [confirmAction, setConfirmAction] = useState(null);
     const [editorSelection, setEditorSelection] = useState(null);
@@ -302,6 +315,13 @@
       setIndex(Math.max(0, Math.min(trace.steps.length - 1, targetIdx)));
     }, [dirty, trace.steps.length]);
 
+    const learnerSummary = useMemo(
+      () => typeof buildLearnerProfileSummary === "function"
+        ? buildLearnerProfileSummary(learningProfile, answers, questions)
+        : "",
+      [learningProfile, answers]
+    );
+
     const aiTutor = useAiTutor({
       code,
       filename,
@@ -309,6 +329,8 @@
       traceContext: aiTraceContext,
       nextStepInfo: aiNextStepInfo,
       currentTopic: currentExample?.topic || null,
+      learnerSummary,
+      onTutorSignal: recordTutorInteraction,
       onJumpTraceStep: jumpToTraceStep,
       onVisualise: () => visualise(),
       pendingSelection: pendingAiSelection,
@@ -537,11 +559,16 @@
       URL.revokeObjectURL(url);
     }
     function selectAnswer(q, answer) {
+      const prevAnswer = answers[q];
       const next = { ...answers, [q]: answer };
       setAnswers(next);
       try {
         localStorage.setItem("cscope-answers", JSON.stringify(next));
       } catch {
+      }
+      const qObj = questions[q];
+      if (qObj && prevAnswer !== answer) {
+        recordPracticeAttempt(qObj.topic, answer === qObj.answer);
       }
     }
     function scrollEditor(e) {
@@ -1066,7 +1093,20 @@
         questions.length,
         " understood"
       )
-    ), h("div", { className: "practice-grid" }, questions.map((q, qi) => h("article", { className: "question-card", key: q.title }, h("div", { className: "question-top" },
+    ), typeof ConceptProfileCard === "function" && h(ConceptProfileCard, {
+      profile: learningProfile,
+      answers,
+      questions,
+      examples,
+      onSetConfidence: setTopicConfidence,
+      onToggleCollapsed: toggleProfileCollapsed,
+      onResetProfile: () => {
+        resetLearningProfile();
+        notice("Learning profile reset.");
+      },
+      onOpenExample: (ex) => replaceProgram(ex.code, ex.file),
+      onPracticeWithAi: (topicName) => aiTutor.startTopicPractice(topicName)
+    }), h("div", { className: "practice-grid" }, questions.map((q, qi) => h("article", { className: "question-card", key: q.title }, h("div", { className: "question-top" },
       h("span", { className: "question-number" }, "0", qi + 1),
       h("span", { className: "card-topic" }, q.topic),
       answers[qi] === q.answer && h(Check, { size: 18, className: "correct-check" })
@@ -1080,16 +1120,27 @@
         o,
         answers[qi] === i && i === q.answer && h(Check, { size: 16 })
       ))
-    ), answers[qi] !== void 0 && h("div", { className: `answer-explanation ${answers[qi] === q.answer ? "correct" : "incorrect"}` }, h("strong", null, answers[qi] === q.answer ? "That’s it." : "Trace it again."), h("p", null, q.explanation), h("button", { onClick: () => {
+    ), answers[qi] !== void 0 && h("div", { className: `answer-explanation ${answers[qi] === q.answer ? "correct" : "incorrect"}` }, h("strong", null, answers[qi] === q.answer ? "That’s it." : "Trace it again."), h("p", null, q.explanation), h("div", { className: "answer-explanation-actions" }, h("button", { onClick: () => {
       const e = examples.find((e2) => e2.id === q.example);
       replaceProgram(e.code, e.file);
-    } }, "See it in memory", h(ArrowRight, { size: 14 })))))), h("button", { className: "button quiet reset-practice", onClick: () => {
+    } }, "See it in memory", h(ArrowRight, { size: 14 })), answers[qi] !== q.answer && h("button", {
+      type: "button",
+      className: "answer-ai-handoff",
+      onClick: () => aiTutor.startTopicPractice(q.topic, {
+        questionTitle: q.title,
+        snippet: q.code
+      })
+    }, h(CScopeLogoIcon, { size: 13 }), `Practise ${q.topic} with AI`)))))), h("div", { className: "practice-reset-bar" }, h("button", { className: "button quiet reset-practice", onClick: () => {
       setAnswers({});
       try {
         localStorage.removeItem("cscope-answers");
       } catch {
       }
-    } }, "Reset practice answers", h(RotateCcw, { size: 14 }))), view === "saved" && h(React.Fragment, null, h("div", { className: "page-heading" },
+      notice("Practice answers reset.");
+    } }, "Reset practice answers", h(RotateCcw, { size: 14 })), h("button", { className: "button quiet reset-practice", onClick: () => {
+      resetLearningProfile();
+      notice("Learning profile reset.");
+    } }, "Reset learning profile", h(RotateCcw, { size: 14 })))), view === "saved" && h(React.Fragment, null, h("div", { className: "page-heading" },
       h("div", null,
         h("div", { className: "eyebrow" }, "YOUR LITTLE C COLLECTION"),
         h("h1", null, "Good code is ", h("span", null, "worth revisiting.")),

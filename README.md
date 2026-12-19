@@ -17,7 +17,7 @@ To keep pre-existing work and sprint work completely transparent:
 | Directory / File | Status | Description |
 |---|---|---|
 | `Original/` | **Untouched Baseline** | Pre-sprint static CScope prototype (editor, deterministic JS C subset interpreter, 4 memory panels, 8 guided examples, practice questions, saved programs). |
-| `Gemini Sprint/` | **Sprint Frontend** | Enhanced CScope workspace adding `components/ai-chat.js` (compact floating chat + expandable right-hand AI workspace, Highlight & Ask, Predict Next Step, Progressive Hints, Related Concepts, Markdown renderer) and `components/ai-visualiser.js` (trusted React + SVG multi-step concept & trace visualiser). |
+| `Gemini Sprint/` | **Sprint Frontend** | Enhanced CScope workspace adding `components/ai-chat.js` (compact floating chat + expandable right-hand AI workspace, Highlight & Ask, Predict Next Step, Progressive Hints, Related Concepts, Markdown renderer), `components/ai-visualiser.js` (trusted React + SVG multi-step concept & trace visualiser), and `components/concept-profile.js` (transparent browser-local Concept Mastery & Study Profile). |
 | `backend/app.py` | **New Sprint Backend** | FastAPI server serving `Gemini Sprint/` and `POST /api/chat` using the official `google-genai` SDK (`gemini-4-hydrogen` default), proxy-aware rate limiting, prompt-injection boundaries, fast text path, and strict Pydantic + trace ground-truth validation. |
 | `Dockerfile` | **New Cloud Run Config** | Production container serving frontend + API on `0.0.0.0:$PORT` (`8080`). |
 
@@ -37,6 +37,9 @@ To keep pre-existing work and sprint work completely transparent:
 4. **Guided Learning: Predict Next Step, Progressive Hints & Related Concepts (`Milestone 4`)**
    - **Deterministic "Predict Next Step":** Computes the exact `trace.steps[index] -> trace.steps[index + 1]` state diff in the frontend (stack frames, memory cells, heap blocks, pointer target chains, and `stdout`), sends both the student's prediction and the ground-truth diff to Gemini on the fast text path for Socratic feedback, and provides a one-click **Step Explorer Forward** button to confirm in live memory. Cleanly handles `dirty=true`, final steps, `scanf` input pauses, and trace errors.
    - **Graduated Hints & Concept Chips:** Offers 3-stage progressive hints (`Hint 1/3` nudge → `Hint 2/3` closer clue → `Hint 3/3` full walkthrough, auto-resetting per step) alongside compact related-concept chips grounded in the active C construct.
+5. **Transparent Concept Mastery & Study Profile (`Milestone 5`)**
+   - **Observed vs. Self-Reported Transparency:** Persists a browser-local learning profile (`localStorage` key `cscope-learning-profile`) across CScope's 6 core C topics (`Pointers`, `Strings`, `Arrays`, `Structures`, `Heap`, `Functions`), keeping factual observed activity (practice card accuracy/attempts + Guided Learning predictions & hints) strictly separate from student self-reported confidence (`Not set`, `Needs practice`, `Getting there`, `Comfortable`).
+   - **Practice Tab Inspection, Reset & Tutor Handoff:** Displays a collapsible, theme-native **Concept Mastery & Study Profile** card at the top of **Practice** with one-click **Reset learning profile**, direct **Guided Example** workspace launches, and **Practise with AI** handoffs (including on missed quiz cards) that share self-marked weak/missed topics so Gemini tailors follow-up practice without claiming unverified mastery.
 
 ---
 
@@ -101,4 +104,4 @@ gcloud run deploy cscope-ai \
 ## Limitations
 
 - **Educational C Subset:** CScope simulates a teaching subset of C (`int`, `char`, `size_t`, `void`, pointers/double pointers, 1D arrays, strings, `struct` definitions, functions/recursion up to 64 frames / 400 steps, `if/else`, `for/while`, `printf`, `scanf`, `malloc`, `calloc`, `free`, `strlen`) on deterministic 64-bit teaching addresses (`0x1000` stack, `0x10000000` heap). Unsupported C constructs (floats, globals, `switch`, `typedef`, 2D arrays) are explicitly flagged rather than guessed.
-- **Stateless Server:** Chat history lives in browser memory per session; CScope's original saved programs and practice progress persist in `localStorage`.
+- **Stateless Server:** Chat history lives in browser memory per session; CScope's saved programs, practice progress, and transparent concept learning profile (`cscope-learning-profile`) persist locally in `localStorage`.
