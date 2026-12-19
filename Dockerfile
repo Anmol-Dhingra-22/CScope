@@ -6,7 +6,7 @@ COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
 
 COPY backend ./backend
-COPY "Post Gemini Sprint" "./Post Gemini Sprint"
+COPY ["Post Gemini Sprint", "./Post Gemini Sprint"]
 
 ENV PORT=8080
 EXPOSE 8080
