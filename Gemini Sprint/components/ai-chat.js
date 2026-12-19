@@ -5,7 +5,10 @@
   const { React, Highlight } = CScope;
   const h = React.createElement;
   const { useCallback, useEffect, useMemo, useRef, useState } = CScope.React;
-  const { ArrowRight, CornerDownRight, Layers3, MemoryStick, RotateCcw, X } = CScope.icons;
+  const {
+    ArrowRight, BookOpen, Check, ChevronRight, CornerDownRight,
+    Layers3, Lightbulb, MemoryStick, Play, RotateCcw, X
+  } = CScope.icons;
 
   // CScope's {·} braces-and-dot mark in pure currentColor (no background box).
   function CScopeLogoIcon({ size = 18 }) {
@@ -40,6 +43,24 @@
     },
       h("path", { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" }),
       h("path", { d: "M19 3v4M21 5h-4M5 17v4M7 19H3" })
+    );
+  }
+
+  function TargetIcon({ size = 14 }) {
+    return h("svg", {
+      width: size,
+      height: size,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: 2.1,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": "true"
+    },
+      h("circle", { cx: "12", cy: "12", r: "8.5" }),
+      h("circle", { cx: "12", cy: "12", r: "3.2" }),
+      h("path", { d: "M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22" })
     );
   }
 
@@ -345,12 +366,90 @@
 
   const VISUAL_INTENT_RE = /\b(visuali[sz]e|visuali[sz]ation|visually|diagram|draw|animate|illustrate|interactive\s+(?:view|walkthrough|diagram|trace)|show\s+me\s+what\s+happens\s+when)\b/i;
 
+  // Deterministically derive 3 compact related-concept chips grounded in the current C program & step.
+  function deriveRelatedConcepts({ code, currentTopic, traceContext, nextStepInfo, dirty }) {
+    const src = String(code || "");
+    const lines = src.split("\n");
+    const focusLineNum = (!dirty && (nextStepInfo?.nextLine || traceContext?.line)) || null;
+    const focusLine = focusLineNum && lines[focusLineNum - 1] ? lines[focusLineNum - 1] : "";
+    const out = [];
+    const seen = new Set();
+    const push = (label, prompt) => {
+      if (out.length >= 3 || seen.has(label)) return;
+      seen.add(label);
+      out.push({ label, prompt });
+    };
+
+    if (/\*\*\s*\w+/.test(focusLine) || /\b(?:int|char|void|size_t)\s*\*\*/.test(src)) {
+      push("**r vs *r vs r", "Explain the difference between r, *r, and **r in this program using the live addresses.");
+      push("Two-level indirection", "How does assigning *r redirect p without changing r's own address?");
+    }
+    if (/\b(?:malloc|calloc|free)\s*\(/.test(focusLine) || currentTopic === "Heap" || /\b(?:malloc|calloc|free)\s*\(/.test(src)) {
+      push("Stack ptr vs Heap block", "Which part of this allocation lives on the stack and which part lives on the heap?");
+      if (/\bfree\s*\(/.test(src)) {
+        push("Dangling pointers & free()", "Why doesn't free(p) reset p, and why should we set p = NULL afterwards?");
+      }
+      push("malloc() vs calloc()", "How do malloc() and calloc() differ in initial heap memory contents?");
+    }
+    if (/->|\bstruct\s+\w+/.test(focusLine) || currentTopic === "Structures" || /\bstruct\s+\w+/.test(src)) {
+      push("ptr->field vs s.field", "Compare ptr->member and dot (.) access in memory for this struct.");
+      push("Struct field offsets", "How are this struct's fields laid out at consecutive addresses in memory?");
+      push("Passing struct pointers", "Why does C pass pointers to structs instead of copying whole structs?");
+    }
+    if (currentTopic === "Strings" || /\bchar\s+\w+\s*\[|\bstrlen\s*\(|"%s"/.test(src)) {
+      push("Null terminator ('\\0')", "How does the '\\0' byte mark the end of this string in memory?");
+      push("char[] vs char *p", "Compare the char array storage with a char * pointer stepping through it.");
+      push("1-byte char stride", "Why does p++ advance a char pointer by 1 byte instead of 4 bytes?");
+    }
+    if (currentTopic === "Arrays" || /\b(?:int|size_t)\s+\w+\s*\[/.test(src)) {
+      push("Array-to-pointer decay", "How does an array name decay to the address of index 0 when assigned to a pointer?");
+      push("Pointer arithmetic (+4B)", "Why does incrementing an int * add 4 to its address in CScope's memory model?");
+      push("arr[i] vs *(p + i)", "How does array indexing arr[i] relate to pointer arithmetic *(p + i)?");
+    }
+    if (currentTopic === "Functions" || (traceContext?.frames?.length ?? 0) > 1) {
+      const fnMatches = [...src.matchAll(/\b(?:int|char|void|size_t)\s+\**\s*([A-Za-z_]\w*)\s*\(/g)]
+        .map((m) => m[1])
+        .filter((n) => n !== "main");
+      const isRecursive = fnMatches.some((fn) => {
+        const declIdx = src.indexOf(fn);
+        return declIdx >= 0 && new RegExp(`\\b${fn}\\s*\\(`).test(src.slice(declIdx + fn.length + 2));
+      });
+      if (isRecursive) {
+        push("Base case & call stack", "How does the base case stop new stack frames from being pushed here?");
+        push("Per-frame parameters", "Why does each recursive call get its own separate parameter address on the stack?");
+        push("Unwinding returns", "How do return values travel back up as recursive stack frames pop?");
+      } else {
+        push("Pass-by-value vs &ptr", "Compare passing a copied value versus passing an address (&x) to a function here.");
+        push("Stack frame lifetime", "What happens to a function's local variables in stack memory when it returns?");
+      }
+    }
+    if (currentTopic === "Pointers" || /\*\s*[A-Za-z_]\w*|&\s*[A-Za-z_]\w*/.test(src)) {
+      push("p = &y vs *p = ...", "Contrast reassigning the pointer (p = &y) with writing through the pointer (*p = ...) here.");
+      push("Address (&) vs Deref (*)", "Explain how & (address-of) and * (dereference) act on the variables at this step.");
+      push("Pointer aliasing", "How does modifying *p update another variable without naming that variable directly?");
+    }
+    if (/\bscanf\s*\(/.test(src)) {
+      push("Why scanf needs &", "Why must scanf receive an address like &x instead of the variable value itself?");
+    }
+    if (/\b(?:for|while)\s*\(/.test(src)) {
+      push("Loop condition vs update", "In what exact order do the loop condition, body, and update execute step by step?");
+    }
+    push("Stack addresses & sizes", "How do variable types (int, char, pointer) determine byte sizes and stack addresses here?");
+    push("Uninitialized (?) reads", "Why does reading an uninitialized local variable in C lead to unpredictable bugs?");
+
+    return out.slice(0, 3);
+  }
+
   // Shared state hook instantiated once in Home so compact <-> expanded transitions never lose state.
   function useAiTutor({
     code,
     filename,
     dirty,
     traceContext,
+    nextStepInfo,
+    currentTopic,
+    onJumpTraceStep,
+    onVisualise,
     pendingSelection,
     onConsumeSelection,
     view,
@@ -367,6 +466,10 @@
     const [loadingViz, setLoadingViz] = useState(false);
     const [health, setHealth] = useState(null);
     const [attachedSelection, setAttachedSelection] = useState(null);
+    const [predictOpen, setPredictOpen] = useState(false);
+    const [predictInput, setPredictInput] = useState("");
+    const [conceptsOpen, setConceptsOpen] = useState(false);
+    const [hintLevel, setHintLevel] = useState(0);
 
     // Adopt a newly requested "Ask CScope AI" editor selection.
     useEffect(() => {
@@ -383,7 +486,19 @@
     // Clear attached selection if user switches files.
     useEffect(() => {
       setAttachedSelection(null);
+      setPredictOpen(false);
+      setPredictInput("");
     }, [filename]);
+
+    // Reset graduated hint stage whenever the active step, code, or file changes.
+    useEffect(() => {
+      setHintLevel(0);
+    }, [filename, code, dirty, traceContext?.stepNumber]);
+
+    const relatedConcepts = useMemo(
+      () => deriveRelatedConcepts({ code, currentTopic, traceContext, nextStepInfo, dirty }),
+      [code, currentTopic, traceContext, nextStepInfo, dirty]
+    );
 
     // Check backend health once opened or expanded.
     useEffect(() => {
@@ -455,6 +570,10 @@
       setVizStepMap({});
       setInput("");
       setAttachedSelection(null);
+      setPredictOpen(false);
+      setPredictInput("");
+      setConceptsOpen(false);
+      setHintLevel(0);
       setWorkspaceTab("visualiser");
     }, []);
 
@@ -462,10 +581,12 @@
       const text = (typeof overrideText === "string" ? overrideText : input).trim();
       if (!text || loading) return;
 
-      const preferViz = Boolean(options.preferVisualisation) || VISUAL_INTENT_RE.test(text);
+      const reqMode = options.mode || "chat";
+      const isFastGuided = reqMode === "predict" || reqMode === "hint";
+      const preferViz = Boolean(options.preferVisualisation) || (!isFastGuided && VISUAL_INTENT_RE.test(text));
       const reqFilename = filename || "untitled.c";
       const reqCode = code;
-      const selectionPayload = attachedSelection
+      const selectionPayload = attachedSelection && reqMode === "chat"
         ? {
             text: attachedSelection.text.slice(0, 8000),
             startLine: attachedSelection.startLine,
@@ -477,6 +598,7 @@
         id: Date.now() + "-u",
         role: "user",
         text,
+        badgeLabel: options.userBadge || null,
         selectionLabel: selectionPayload ? formatLineLabel(selectionPayload) : null
       };
       const historyPayload = messages
@@ -486,7 +608,7 @@
 
       setMessages((prev) => [...prev, userTurn]);
       if (typeof overrideText !== "string") setInput("");
-      setAttachedSelection(null);
+      if (selectionPayload) setAttachedSelection(null);
       if (expanded && !preferViz && !activeVizEntry) {
         setWorkspaceTab("chat");
       }
@@ -503,6 +625,9 @@
             filename: reqFilename,
             dirty: Boolean(dirty),
             preferVisualisation: preferViz,
+            mode: reqMode,
+            hintLevel: options.hintLevel || null,
+            predictionCheck: !dirty && options.predictionCheck ? options.predictionCheck : null,
             selection: selectionPayload,
             trace: dirty ? null : traceContext || null,
             history: historyPayload
@@ -528,6 +653,9 @@
             text: data.reply || "No response received.",
             visualisation: validatedViz,
             visualisationFallback: hadVizFallback,
+            guidedMode: reqMode,
+            hintLevel: options.hintLevel || null,
+            predictMeta: options.predictMeta || null,
             sourceFilename: reqFilename,
             sourceCode: reqCode
           }
@@ -559,6 +687,58 @@
       input, loading, attachedSelection, messages, code, filename,
       dirty, traceContext, view, setView, expanded, activeVizEntry
     ]);
+
+    const submitPrediction = useCallback(() => {
+      const trimmed = predictInput.trim();
+      if (!trimmed || loading || !nextStepInfo?.available) return;
+      const predictionCheck = {
+        fromStep: nextStepInfo.fromStep,
+        toStep: nextStepInfo.toStep,
+        nextLine: nextStepInfo.nextLine || null,
+        nextCodeLine: nextStepInfo.nextCodeLine || "",
+        nextMessage: nextStepInfo.nextMessage || "",
+        studentPrediction: trimmed.slice(0, 1200),
+        changes: nextStepInfo.changes || []
+      };
+      const predictMeta = {
+        fromStep: nextStepInfo.fromStep,
+        toStep: nextStepInfo.toStep,
+        nextLine: nextStepInfo.nextLine || null,
+        nextCodeLine: nextStepInfo.nextCodeLine || "",
+        sourceCode: code
+      };
+      const lineRef = nextStepInfo.nextLine ? ` (Line ${nextStepInfo.nextLine})` : "";
+      setPredictOpen(false);
+      setPredictInput("");
+      sendMessage(`My prediction for Step ${nextStepInfo.toStep}${lineRef}: ${trimmed}`, {
+        mode: "predict",
+        predictionCheck,
+        predictMeta,
+        userBadge: `Predict Step ${nextStepInfo.fromStep} → ${nextStepInfo.toStep}`
+      });
+    }, [predictInput, loading, nextStepInfo, code, sendMessage]);
+
+    const requestHint = useCallback((explicitLevel = null) => {
+      if (loading) return;
+      const lvl = explicitLevel ? Math.max(1, Math.min(3, explicitLevel)) : (hintLevel >= 3 ? 3 : hintLevel + 1);
+      setHintLevel(lvl);
+      const stepTarget = nextStepInfo?.available
+        ? `Step ${nextStepInfo.toStep}${nextStepInfo.nextLine ? ` (Line ${nextStepInfo.nextLine}: \`${nextStepInfo.nextCodeLine}\`)` : ""}`
+        : traceContext?.line
+          ? `Line ${traceContext.line} at Step ${traceContext.stepNumber}/${traceContext.totalSteps}`
+          : `this program (${filename || "untitled.c"})`;
+
+      const promptsByLevel = {
+        1: `Give me Hint 1/3 (a brief Socratic nudge without revealing the final value or answer) for ${stepTarget}.`,
+        2: `Give me Hint 2/3 (a closer clue breaking down the operators and memory/pointers involved, without stating the final result yet) for ${stepTarget}.`,
+        3: `Give me Hint 3/3 (a complete, clear step walkthrough with exact values and addresses) for ${stepTarget}.`
+      };
+      sendMessage(promptsByLevel[lvl], {
+        mode: "hint",
+        hintLevel: lvl,
+        userBadge: `Hint ${lvl}/3`
+      });
+    }, [loading, hintLevel, nextStepInfo, traceContext, filename, sendMessage]);
 
     const contextSummary = useMemo(() => {
       const base = filename || "untitled.c";
@@ -623,6 +803,20 @@
       attachedSelection,
       setAttachedSelection,
       contextSummary,
+      traceContext,
+      nextStepInfo,
+      relatedConcepts,
+      predictOpen,
+      setPredictOpen,
+      predictInput,
+      setPredictInput,
+      conceptsOpen,
+      setConceptsOpen,
+      hintLevel,
+      submitPrediction,
+      requestHint,
+      onJumpTraceStep,
+      onVisualise,
       filename,
       code,
       dirty,
@@ -663,7 +857,250 @@
     );
   }
 
-  function MessageList({ messages, loading, filename, dirty, attachedSelection, onSendPrompt, onOpenViz, listRef }) {
+  function GuidedLearningBar({ tutor }) {
+    const {
+      nextStepInfo, relatedConcepts, predictOpen, setPredictOpen,
+      predictInput, setPredictInput, conceptsOpen, setConceptsOpen,
+      hintLevel, loading, traceContext, submitPrediction, requestHint,
+      onJumpTraceStep, onVisualise, sendMessage
+    } = tutor;
+
+    const predictFieldRef = useRef(null);
+    useEffect(() => {
+      if (predictOpen && nextStepInfo?.available) {
+        predictFieldRef.current?.focus({ preventScroll: true });
+      }
+    }, [predictOpen, nextStepInfo?.available, nextStepInfo?.toStep]);
+
+    const nextHintDisplay = hintLevel >= 3 ? "3/3 ✓" : `${hintLevel + 1}/3`;
+    const hintTitle = hintLevel === 0
+      ? "Get Hint 1/3 (gentle Socratic nudge)"
+      : hintLevel === 1
+        ? "Get Hint 2/3 (closer clue on operators & memory)"
+        : "Get Hint 3/3 (complete walkthrough)";
+
+    return h("div", { className: "ai-guided-wrap" },
+      predictOpen && h("div", { className: "ai-predict-tray" },
+        nextStepInfo?.available
+          ? h(React.Fragment, null,
+              h("div", { className: "ai-predict-header" },
+                h("span", { className: "ai-predict-step-badge" },
+                  `STEP ${nextStepInfo.fromStep} → ${nextStepInfo.toStep}`
+                ),
+                nextStepInfo.nextLine && h("span", { className: "ai-predict-line-tag" },
+                  `L${nextStepInfo.nextLine}`
+                ),
+                nextStepInfo.nextCodeLine && h("code", {
+                  className: "ai-predict-code",
+                  title: nextStepInfo.nextCodeLine
+                }, nextStepInfo.nextCodeLine),
+                h("button", {
+                  type: "button",
+                  className: "ai-selection-clear",
+                  onClick: () => setPredictOpen(false),
+                  "aria-label": "Close prediction prompt",
+                  title: "Close"
+                }, h(X, { size: 13 }))
+              ),
+              h("div", { className: "ai-predict-form" },
+                h("input", {
+                  ref: predictFieldRef,
+                  type: "text",
+                  className: "ai-predict-input",
+                  maxLength: 500,
+                  value: predictInput,
+                  placeholder: "What will change next (value, pointer target, or output)?",
+                  "aria-label": "Your next-step prediction",
+                  onChange: (e) => setPredictInput(e.target.value),
+                  onKeyDown: (e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      submitPrediction();
+                    }
+                  }
+                }),
+                h("button", {
+                  type: "button",
+                  className: "ai-predict-submit",
+                  disabled: loading || !predictInput.trim(),
+                  onClick: submitPrediction
+                }, "Check")
+              )
+            )
+          : h("div", { className: "ai-predict-unavailable" },
+              h("div", { className: "ai-predict-unavail-text" },
+                h("span", { className: "ai-predict-unavail-badge" },
+                  nextStepInfo?.badge || "Unavailable"
+                ),
+                h("span", null, nextStepInfo?.detail || "Visualise a program to predict the next step.")
+              ),
+              h("div", { className: "ai-predict-unavail-actions" },
+                nextStepInfo?.reason === "dirty" && typeof onVisualise === "function" && h("button", {
+                  type: "button",
+                  className: "ai-predict-fix-btn",
+                  onClick: onVisualise
+                }, h(Play, { size: 11, fill: "currentColor" }), "Visualise"),
+                nextStepInfo?.reason === "done" && (traceContext?.totalSteps || 0) > 1 && typeof onJumpTraceStep === "function" && h("button", {
+                  type: "button",
+                  className: "ai-predict-fix-btn",
+                  onClick: () => onJumpTraceStep(0)
+                }, h(RotateCcw, { size: 11 }), "Step 1"),
+                h("button", {
+                  type: "button",
+                  className: "ai-selection-clear",
+                  onClick: () => setPredictOpen(false),
+                  "aria-label": "Dismiss notice"
+                }, h(X, { size: 13 }))
+              )
+            )
+      ),
+      conceptsOpen && relatedConcepts.length > 0 && h("div", { className: "ai-concepts-tray" },
+        h("div", { className: "ai-concepts-tray-head" },
+          h("span", null, "RELATED CONCEPTS"),
+          h("button", {
+            type: "button",
+            className: "ai-selection-clear",
+            onClick: () => setConceptsOpen(false),
+            "aria-label": "Close related concepts"
+          }, h(X, { size: 13 }))
+        ),
+        h("div", { className: "ai-concept-chips" },
+          relatedConcepts.map((c) => h("button", {
+            type: "button",
+            key: c.label,
+            className: "ai-concept-chip",
+            disabled: loading,
+            onClick: () => {
+              setConceptsOpen(false);
+              sendMessage(c.prompt);
+            }
+          }, c.label))
+        )
+      ),
+      h("div", { className: "ai-guided-bar", role: "toolbar", "aria-label": "Guided learning tools" },
+        h("button", {
+          type: "button",
+          className: [
+            "ai-guided-pill is-predict",
+            predictOpen && "is-active",
+            !nextStepInfo?.available && "is-muted"
+          ].filter(Boolean).join(" "),
+          onClick: () => {
+            setConceptsOpen(false);
+            setPredictOpen((v) => !v);
+          },
+          title: nextStepInfo?.available
+            ? `Predict what happens from Step ${nextStepInfo.fromStep} to Step ${nextStepInfo.toStep}`
+            : (nextStepInfo?.detail || "Predict next step")
+        },
+          h(TargetIcon, { size: 13 }),
+          h("span", null,
+            nextStepInfo?.available
+              ? `Predict Step ${nextStepInfo.fromStep}→${nextStepInfo.toStep}`
+              : "Predict next"
+          )
+        ),
+        h("button", {
+          type: "button",
+          className: `ai-guided-pill is-hint ${hintLevel > 0 ? "has-progress" : ""}`,
+          disabled: loading,
+          onClick: () => requestHint(),
+          title: hintTitle
+        },
+          h(Lightbulb, { size: 13 }),
+          h("span", null, `Hint ${nextHintDisplay}`)
+        ),
+        relatedConcepts.length > 0 && h("button", {
+          type: "button",
+          className: `ai-guided-pill is-concepts ${conceptsOpen ? "is-active" : ""}`,
+          onClick: () => {
+            setPredictOpen(false);
+            setConceptsOpen((v) => !v);
+          },
+          title: "Explore related C concepts grounded in this program"
+        },
+          h(BookOpen, { size: 12 }),
+          h("span", null, "Concepts")
+        )
+      )
+    );
+  }
+
+  function AssistantGuidedActions({ msg, isLatest, tutor }) {
+    if (!msg || msg.role !== "assistant" || msg.error) return null;
+    const {
+      dirty, code, traceContext, loading, relatedConcepts,
+      onJumpTraceStep, requestHint, sendMessage
+    } = tutor;
+
+    const pm = msg.predictMeta;
+    const canConfirmStep = Boolean(
+      pm &&
+      !dirty &&
+      pm.sourceCode === code &&
+      (traceContext?.totalSteps || 0) >= pm.toStep &&
+      typeof onJumpTraceStep === "function"
+    );
+    const curStep = traceContext?.stepNumber || 0;
+    const isConfirmed = canConfirmStep && curStep >= pm.toStep;
+    const showNextHint = Boolean(isLatest && !loading && msg.guidedMode === "hint" && msg.hintLevel && msg.hintLevel < 3);
+    const showRelated = Boolean(isLatest && relatedConcepts?.length > 0);
+
+    if (!canConfirmStep && !showNextHint && !showRelated) return null;
+
+    return h("div", { className: "ai-guided-footer" },
+      (canConfirmStep || showNextHint) && h("div", { className: "ai-guided-cta-row" },
+        canConfirmStep && h("button", {
+          type: "button",
+          className: `ai-step-confirm-btn ${isConfirmed ? "is-confirmed" : ""}`,
+          onClick: () => onJumpTraceStep(pm.toStep - 1),
+          title: isConfirmed
+            ? `Explorer confirmed at Step ${pm.toStep}`
+            : `Advance CScope Explorer to Step ${pm.toStep} to verify in live memory`
+        },
+          isConfirmed ? h(Check, { size: 13 }) : null,
+          h("span", null,
+            isConfirmed
+              ? (curStep === pm.toStep ? `Confirmed at Step ${pm.toStep}` : `View Step ${pm.toStep} in Explorer`)
+              : `Step Explorer Forward → Step ${pm.toStep}`
+          ),
+          !isConfirmed ? h(ChevronRight, { size: 14 }) : null
+        ),
+        showNextHint && h("button", {
+          type: "button",
+          className: "ai-next-hint-btn",
+          disabled: loading,
+          onClick: () => requestHint(msg.hintLevel + 1)
+        },
+          h(Lightbulb, { size: 12 }),
+          h("span", null,
+            msg.hintLevel + 1 === 2 ? "Hint 2/3 · Closer clue" : "Hint 3/3 · Full reveal"
+          ),
+          h(ArrowRight, { size: 12 })
+        )
+      ),
+      showRelated && h("div", { className: "ai-msg-concepts" },
+        h("span", { className: "ai-msg-concepts-label" }, "Related:"),
+        relatedConcepts.map((c) => h("button", {
+          type: "button",
+          key: c.label,
+          className: "ai-concept-chip",
+          disabled: loading,
+          onClick: () => sendMessage(c.prompt)
+        }, c.label))
+      )
+    );
+  }
+
+  function MessageList({ messages, loading, filename, dirty, attachedSelection, tutor, onSendPrompt, onOpenViz, listRef }) {
+    let lastAssistantId = null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant" && !messages[i].error) {
+        lastAssistantId = messages[i].id;
+        break;
+      }
+    }
+
     return h("div", { className: "ai-messages", ref: listRef },
       messages.length === 0
         ? h("div", { className: "ai-empty" },
@@ -690,7 +1127,10 @@
             key: m.id,
             className: `ai-message ai-message-${m.role}${m.error ? " ai-message-error" : ""}`
           },
-            m.selectionLabel && h("span", { className: "ai-msg-selection-tag" }, m.selectionLabel),
+            (m.badgeLabel || m.selectionLabel) && h("div", { className: "ai-msg-tags" },
+              m.badgeLabel && h("span", { className: "ai-msg-selection-tag" }, m.badgeLabel),
+              m.selectionLabel && h("span", { className: "ai-msg-selection-tag" }, m.selectionLabel)
+            ),
             h(MessageBody, { text: m.text }),
             m.visualisation && h("button", {
               type: "button",
@@ -712,7 +1152,12 @@
             ),
             m.visualisationFallback && h("span", { className: "ai-msg-fallback-note" },
               "Interactive diagram unavailable for this reply — showing text explanation instead."
-            )
+            ),
+            tutor && h(AssistantGuidedActions, {
+              msg: m,
+              isLatest: m.id === lastAssistantId,
+              tutor
+            })
           )),
       loading && h("div", { className: "ai-message ai-message-assistant ai-thinking" },
         "Thinking…"
@@ -777,7 +1222,7 @@
           )
         ),
         h(AiWindowControls, {
-          canReset: messages.length > 0 || Boolean(input.trim()) || Boolean(attachedSelection),
+          canReset: messages.length > 0 || Boolean(input.trim()) || Boolean(attachedSelection) || Boolean(tutor.predictInput.trim()),
           hasHistory: messages.length > 0,
           loading,
           expanded: false,
@@ -797,10 +1242,12 @@
         filename,
         dirty,
         attachedSelection,
+        tutor,
         onSendPrompt: sendMessage,
         onOpenViz: (msgId) => expandToWorkspace(msgId, "visualiser"),
         listRef
       }),
+      h(GuidedLearningBar, { tutor }),
       h(SelectionTray, {
         attachedSelection,
         onClear: () => setAttachedSelection(null),
@@ -878,13 +1325,6 @@
     }, [messages]);
 
     const activeViz = activeVizEntry?.visualisation || null;
-    const followUpSuggestions = useMemo(() => {
-      if (activeViz?.followUps?.length) return activeViz.followUps;
-      return [
-        "What would change if we assigned *p = y instead of p = &y?",
-        "Check my understanding: ask me to predict the next step."
-      ];
-    }, [activeViz]);
 
     return h("section", {
       className: `ai-expanded-workspace ${closing ? "is-closing" : ""}`,
@@ -918,7 +1358,7 @@
           ),
           messages.length > 0 && h("span", { className: "ai-header-divider", "aria-hidden": "true" }),
           h(AiWindowControls, {
-            canReset: messages.length > 0 || Boolean(input.trim()) || Boolean(attachedSelection),
+            canReset: messages.length > 0 || Boolean(input.trim()) || Boolean(attachedSelection) || Boolean(tutor.predictInput.trim()),
             hasHistory: messages.length > 0,
             loading,
             expanded: true,
@@ -982,7 +1422,12 @@
                       onClick: () => setWorkspaceTab("chat")
                     }, "Full thread →")
                   ),
-                  h(MessageBody, { text: latestAssistantMsg.text })
+                  h(MessageBody, { text: latestAssistantMsg.text }),
+                  h(AssistantGuidedActions, {
+                    msg: latestAssistantMsg,
+                    isLatest: true,
+                    tutor
+                  })
                 )
               )
             : h("div", { className: "ai-stage-empty" },
@@ -1029,7 +1474,12 @@
                             "Fell back cleanly to text"
                           )
                         ),
-                        h(MessageBody, { text: latestAssistantMsg.text })
+                        h(MessageBody, { text: latestAssistantMsg.text }),
+                        h(AssistantGuidedActions, {
+                          msg: latestAssistantMsg,
+                          isLatest: true,
+                          tutor
+                        })
                       )
                     )
               )
@@ -1039,6 +1489,7 @@
               filename,
               dirty,
               attachedSelection,
+              tutor,
               onSendPrompt: sendMessage,
               onOpenViz: (msgId) => {
                 setActiveVizMsgId(msgId);
@@ -1054,14 +1505,15 @@
           h(SparkleIcon, { size: 13 }),
           "CScope AI is preparing your follow-up…"
         ),
-        !loading && followUpSuggestions.length > 0 && h("div", { className: "ai-followup-chips" },
-          followUpSuggestions.map((q) => h("button", {
+        !loading && activeViz?.followUps?.length > 0 && h("div", { className: "ai-followup-chips" },
+          activeViz.followUps.map((q) => h("button", {
             type: "button",
             key: q,
             className: "ai-followup-chip",
             onClick: () => sendMessage(q)
           }, q))
         ),
+        h(GuidedLearningBar, { tutor }),
         h(SelectionTray, {
           attachedSelection,
           onClear: () => setAttachedSelection(null),

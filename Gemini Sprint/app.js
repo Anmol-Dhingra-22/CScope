@@ -138,21 +138,188 @@
       };
     }, [dirty, trace, index, state, displayedError, waitingForInput, pointerChains, aiTraceTimeline]);
 
+    const currentExample = useMemo(() => examples.find((e) => e.code === code), [code]);
+
+    const aiNextStepInfo = useMemo(() => {
+      if (dirty) {
+        return {
+          available: false,
+          reason: "dirty",
+          badge: "Unvisualised edits",
+          detail: "Code changed since the last run - click Visualise (Cmd/Ctrl + Enter) to check predictions against a live trace."
+        };
+      }
+      if (!trace.steps.length && trace.error) {
+        return {
+          available: false,
+          reason: "error",
+          badge: `Error · Line ${trace.errorLine || 1}`,
+          detail: `Cannot build trace (${trace.error}). Fix the diagnostic and click Visualise.`
+        };
+      }
+      if (displayedError) {
+        return {
+          available: false,
+          reason: "error",
+          badge: `Stopped · Line ${trace.errorLine || 1}`,
+          detail: `Execution stopped with an error (${trace.error}). Fix the issue or step back to an earlier step.`
+        };
+      }
+      if (waitingForInput) {
+        return {
+          available: false,
+          reason: "input",
+          badge: "Awaiting scanf input",
+          detail: "Execution is paused on scanf - type a line in the Output console below and press Enter first."
+        };
+      }
+      if (!trace.steps.length || index >= trace.steps.length - 1) {
+        return {
+          available: false,
+          reason: "done",
+          badge: "Final step reached",
+          detail: `Already at Step ${trace.steps.length}/${trace.steps.length} - reset or step back in the explorer to predict a step.`
+        };
+      }
+
+      const curr = trace.steps[index];
+      const next = trace.steps[index + 1];
+      const rawLines = code.split("\n");
+      const nextLine = next.line || null;
+      const nextCodeLine = nextLine && rawLines[nextLine - 1] !== void 0
+        ? rawLines[nextLine - 1].trim().slice(0, 260)
+        : "";
+
+      const changes = [];
+
+      // 1. Call stack transitions
+      const currFrames = curr.frames ?? [];
+      const nextFrames = next.frames ?? [];
+      if (nextFrames.length > currFrames.length) {
+        const entered = nextFrames.at(-1);
+        changes.push(`Call stack: entered ${entered.name}() (stack: ${nextFrames.map((f) => `${f.name}()`).join(" -> ")})`);
+      } else if (nextFrames.length < currFrames.length) {
+        const exited = currFrames.at(-1);
+        const caller = nextFrames.at(-1);
+        changes.push(`Call stack: returned from ${exited.name}() to ${caller ? `${caller.name}()` : "caller"}`);
+      }
+
+      // 2. Stack & heap memory cells
+      const currCells = (curr.cells ?? []).filter((c) => c.region !== "literal");
+      const nextCells = (next.cells ?? []).filter((c) => c.region !== "literal");
+      const currCellMap = new Map(currCells.map((c) => [`${c.region}:${c.address}`, c]));
+      const nextCellMap = new Map(nextCells.map((c) => [`${c.region}:${c.address}`, c]));
+
+      for (const [key, nc] of nextCellMap.entries()) {
+        const pc = currCellMap.get(key);
+        const nVal = displayCell(nc);
+        const addrHex = hex(nc.address);
+        if (!pc || pc.name !== nc.name) {
+          changes.push(`Created ${nc.name} (${typeName(nc.type)}) at ${addrHex} [${nc.region}] = ${nVal}`);
+        } else {
+          const pVal = displayCell(pc);
+          if (!pc.freed && nc.freed) {
+            changes.push(`Freed cell ${nc.name} at ${addrHex} (was ${pVal})`);
+          } else if (pVal !== nVal) {
+            changes.push(`Updated ${nc.name} (${typeName(nc.type)}) at ${addrHex}: ${pVal} -> ${nVal}`);
+          }
+        }
+      }
+      for (const [key, pc] of currCellMap.entries()) {
+        if (!nextCellMap.has(key)) {
+          changes.push(`Scope/frame exit removed ${pc.name} (${typeName(pc.type)}) at ${hex(pc.address)}`);
+        }
+      }
+
+      // 3. Heap allocations
+      const currAllocMap = new Map((curr.allocations ?? []).map((a) => [a.address, a]));
+      for (const na of next.allocations ?? []) {
+        const pa = currAllocMap.get(na.address);
+        const addrHex = hex(na.address);
+        if (!pa) {
+          changes.push(`Heap allocated (${na.kind || "malloc"}): ${na.size} B at ${addrHex}`);
+        } else if (!pa.freed && na.freed) {
+          changes.push(`Heap block freed at ${addrHex} (${na.size} B) - pointers to ${addrHex} are now dangling`);
+        } else if ((pa.preview ?? []).join(",") !== (na.preview ?? []).join(",")) {
+          changes.push(`Heap block ${addrHex} slots: [${(pa.preview ?? []).join(", ")}] -> [${(na.preview ?? []).join(", ")}]`);
+        }
+      }
+
+      // 4. Pointer target relationships
+      const formatChain = ({ nodes, endpoint }) => {
+        const chain = nodes.map((n) => `${n.name}(${displayCell(n)})`).join(" -> ");
+        return endpoint ? `${chain} -> [${endpoint.label}]` : chain;
+      };
+      const currPtrMap = new Map(buildPointerChains(curr).map((ch) => [`${ch.nodes[0].name}@${hex(ch.nodes[0].address)}`, formatChain(ch)]));
+      for (const ch of buildPointerChains(next)) {
+        const ptrKey = `${ch.nodes[0].name}@${hex(ch.nodes[0].address)}`;
+        const nextStr = formatChain(ch);
+        const prevStr = currPtrMap.get(ptrKey);
+        if (!prevStr) {
+          changes.push(`Pointer relationship: ${nextStr}`);
+        } else if (prevStr !== nextStr) {
+          changes.push(`Pointer target changed: ${prevStr}  ==>  ${nextStr}`);
+        }
+      }
+
+      // 5. Console stdout delta
+      const prevOut = String(curr.output ?? "");
+      const nextOut = String(next.output ?? "");
+      if (nextOut.length > prevOut.length) {
+        const delta = nextOut.slice(prevOut.length).slice(0, 200);
+        changes.push(`Console stdout printed: ${JSON.stringify(delta)}`);
+      }
+
+      // 6. Terminal / pause markers on target step
+      const isLastSnap = index + 1 === trace.steps.length - 1;
+      if (next.done) {
+        changes.push("Execution finishes on this step (program return complete).");
+      } else if (isLastSnap && trace.awaitingInput) {
+        changes.push("Execution pauses on scanf waiting for user console input.");
+      } else if (isLastSnap && trace.error) {
+        changes.push(`Note: after Step ${index + 2}, execution halts at Line ${trace.errorLine || 1} (${trace.error}).`);
+      }
+
+      if (changes.length === 0) {
+        changes.push(`No memory cells or console output modified (${next.message || "control-flow / branch check"}).`);
+      }
+
+      return {
+        available: true,
+        fromStep: index + 1,
+        toStep: index + 2,
+        totalSteps: trace.steps.length,
+        nextLine,
+        nextCodeLine,
+        nextMessage: String(next.message ?? "").slice(0, 400),
+        changes: changes.slice(0, 32)
+      };
+    }, [dirty, trace, index, code, displayedError, waitingForInput]);
+
+    const jumpToTraceStep = useCallback((targetIdx) => {
+      if (dirty || !trace.steps.length) return;
+      setPlaying(false);
+      setIndex(Math.max(0, Math.min(trace.steps.length - 1, targetIdx)));
+    }, [dirty, trace.steps.length]);
+
     const aiTutor = useAiTutor({
       code,
       filename,
       dirty,
       traceContext: aiTraceContext,
+      nextStepInfo: aiNextStepInfo,
+      currentTopic: currentExample?.topic || null,
+      onJumpTraceStep: jumpToTraceStep,
+      onVisualise: () => visualise(),
       pendingSelection: pendingAiSelection,
       onConsumeSelection: consumeAiSelection,
       view,
       setView
     });
-    const [explorerPeek, setExplorerPeek] = useState(false);
+    const [explorerCompact, setExplorerCompact] = useState(false);
     useEffect(() => {
-      setExplorerPeek(false);
+      setExplorerCompact(aiTutor.expanded);
     }, [aiTutor.expanded]);
-    const explorerCompact = aiTutor.expanded && !explorerPeek;
     const [expandedRendered, setExpandedRendered] = useState(false);
     useEffect(() => {
       if (aiTutor.expanded) {
@@ -401,12 +568,10 @@
         if (lineRef.current) lineRef.current.scrollTop = el.scrollTop;
       }
     }, [targetScrollLine, dirty, view]);
-    const currentExample = examples.find((e) => e.code === code);
     const filteredExamples = examples.filter((e) => (topic === "All topics" || e.topic === topic) && `${e.title} ${e.description} ${e.topic}`.toLowerCase().includes(search.toLowerCase()));
     return h("div", { className: "app-shell" }, h("header", { className: "topbar" }, h("button", { className: "brand", onClick: () => setView("workspace"), "aria-label": "CScope home" },
       h("span", { className: "brand-mark" }, h(Braces, { size: 23 }), h("span", null)),
-      h("span", null, "C", h("span", { className: "brand-scope" }, "Scope")),
-      h("span", { className: "beta" }, "BETA")
+      h("span", null, "C", h("span", { className: "brand-scope" }, "Scope"))
     ), h("div", { className: "brand-divider" }), h("span", { className: "tagline" }, "A little clarity for your C."), h("div", { className: "topbar-actions" }, h("button", { className: "button quiet", onClick: () => replaceProgram(blank, "untitled.c") },
       h(Plus, { size: 16 }),
       "New program"
@@ -465,10 +630,10 @@
           "Visualise",
           h("span", { className: "keycap" }, "⌘ ↵")
         ),
-        aiTutor.expanded && h("button", {
+        h("button", {
           type: "button",
           className: "explorer-peek-btn is-open",
-          onClick: () => setExplorerPeek(false),
+          onClick: () => setExplorerCompact(true),
           title: "Minimise Line-by-line explorer",
           "aria-label": "Minimise Line-by-line explorer"
         }, h(ChevronDown, { size: 16 }))
@@ -539,7 +704,7 @@
         h("button", {
           type: "button",
           className: "explorer-peek-btn",
-          onClick: () => setExplorerPeek(true),
+          onClick: () => setExplorerCompact(false),
           title: "Expand Line-by-line explorer",
           "aria-label": "Expand Line-by-line explorer"
         }, h(ChevronDown, { size: 16 }))
@@ -806,12 +971,7 @@
       tutor: aiTutor,
       closing: !aiTutor.expanded,
       onSelectAddress: setSelectedAddress,
-      onJumpTraceStep: (targetIdx) => {
-        if (!dirty && trace.steps.length) {
-          setPlaying(false);
-          setIndex(Math.max(0, Math.min(trace.steps.length - 1, targetIdx)));
-        }
-      }
+      onJumpTraceStep: jumpToTraceStep
     }))), h("div", { className: "learning-note" },
       h("span", { className: "bulb-icon" }, h(Lightbulb, { size: 18 })),
       h("div", null,

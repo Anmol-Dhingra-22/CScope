@@ -17,7 +17,7 @@ To keep pre-existing work and sprint work completely transparent:
 | Directory / File | Status | Description |
 |---|---|---|
 | `Original/` | **Untouched Baseline** | Pre-sprint static CScope prototype (editor, deterministic JS C subset interpreter, 4 memory panels, 8 guided examples, practice questions, saved programs). |
-| `Gemini Sprint/` | **Sprint Frontend** | Enhanced CScope workspace adding `components/ai-chat.js` (compact floating chat + expandable right-hand AI workspace, Highlight & Ask, Markdown renderer) and `components/ai-visualiser.js` (trusted React + SVG multi-step concept & trace visualiser). |
+| `Gemini Sprint/` | **Sprint Frontend** | Enhanced CScope workspace adding `components/ai-chat.js` (compact floating chat + expandable right-hand AI workspace, Highlight & Ask, Predict Next Step, Progressive Hints, Related Concepts, Markdown renderer) and `components/ai-visualiser.js` (trusted React + SVG multi-step concept & trace visualiser). |
 | `backend/app.py` | **New Sprint Backend** | FastAPI server serving `Gemini Sprint/` and `POST /api/chat` using the official `google-genai` SDK (`gemini-4-hydrogen` default), proxy-aware rate limiting, prompt-injection boundaries, fast text path, and strict Pydantic + trace ground-truth validation. |
 | `Dockerfile` | **New Cloud Run Config** | Production container serving frontend + API on `0.0.0.0:$PORT` (`8080`). |
 
@@ -34,6 +34,9 @@ To keep pre-existing work and sprint work completely transparent:
    - Asking to visualise pointers, arrays, heap blocks, or recursion smoothly expands CScope AI into the right-hand workspace alongside the live editor.
    - Renders validated structured JSON through a trusted React + SVG engine (`pointer_flow`, `array_walk`, `stack_frames`)—**never** executing model-generated HTML or JavaScript.
    - **Ground-Truth Verification:** Server-side validation cross-checks and snaps `live_trace` node addresses and values against CScope's actual execution trace, automatically downgrading hypothetical or mismatched diagrams to `Illustrative`.
+4. **Guided Learning: Predict Next Step, Progressive Hints & Related Concepts (`Milestone 4`)**
+   - **Deterministic "Predict Next Step":** Computes the exact `trace.steps[index] -> trace.steps[index + 1]` state diff in the frontend (stack frames, memory cells, heap blocks, pointer target chains, and `stdout`), sends both the student's prediction and the ground-truth diff to Gemini on the fast text path for Socratic feedback, and provides a one-click **Step Explorer Forward** button to confirm in live memory. Cleanly handles `dirty=true`, final steps, `scanf` input pauses, and trace errors.
+   - **Graduated Hints & Concept Chips:** Offers 3-stage progressive hints (`Hint 1/3` nudge → `Hint 2/3` closer clue → `Hint 3/3` full walkthrough, auto-resetting per step) alongside compact related-concept chips grounded in the active C construct.
 
 ---
 
