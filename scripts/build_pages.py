@@ -7,7 +7,7 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Post Gemini Sprint"
-DEFAULT_API_ORIGIN = ""
+DEFAULT_API_ORIGIN = "https://cscope-ai-api.onrender.com"
 
 
 def build(output, origin):
@@ -32,4 +32,7 @@ def build(output, origin):
 
 
 if __name__ == "__main__":
-    build(ROOT / "_site", os.getenv("CSCOPE_API_ORIGIN") or DEFAULT_API_ORIGIN)
+    # Forks should configure their own API instead of using the original project's quota.
+    repo = os.getenv("GITHUB_REPOSITORY", "Anmol-Dhingra-22/CScope")
+    default = DEFAULT_API_ORIGIN if repo.lower() == "anmol-dhingra-22/cscope" else ""
+    build(ROOT / "_site", os.getenv("CSCOPE_API_ORIGIN") or default)

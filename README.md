@@ -3,12 +3,14 @@
 ![Gemini 4 Sprints](https://img.shields.io/badge/Google_Gemini_4_Sprints-Dec_2026-4285F4?style=flat-square&logo=google&logoColor=white)
 ![Track: Education](https://img.shields.io/badge/Track-Education-34A853?style=flat-square)
 ![Model: Gemini 4](https://img.shields.io/badge/Powered_by-Gemini_API_(google--genai)-8E75B2?style=flat-square)
-![Hosted on Cloud Run](https://img.shields.io/badge/Hosted_on-Google_Cloud_Run-EA4335?style=flat-square&logo=googlecloud&logoColor=white)
+![Sprint deployment](https://img.shields.io/badge/Sprint_deployment-Google_Cloud_Run-EA4335?style=flat-square&logo=googlecloud&logoColor=white)
 
 **Author:** Anmol Dhingra (BITS Pilani, K. K. Birla Goa Campus)  
-**Live App (Google Cloud Run):** [https://cscope-109661987957.asia-south1.run.app](https://cscope-109661987957.asia-south1.run.app) · **Repository:** [github.com/Anmol-Dhingra-22/CScope](https://github.com/Anmol-Dhingra-22/CScope)
+**[Open CScope AI](https://anmol-dhingra-22.github.io/CScope/)** · [Source code](https://github.com/Anmol-Dhingra-22/CScope)
 
-CScope AI turns **CScope**—a browser-based C learning environment and deterministic memory visualiser—into a context-aware, Socratic programming tutor powered by the **Gemini API** (`google-genai`) and hosted on **Google Cloud Run**.
+CScope AI pairs a browser-based C interpreter and memory visualiser with a tutor powered by the **Gemini API** (`google-genai`). Try **Follow the pointer**, advance to step 5 and ask why writing through `p` changed `x`.
+
+The [original Cloud Run deployment](https://cscope-109661987957.asia-south1.run.app) went offline when sprint billing was disabled. The current demo runs the frontend on GitHub Pages and the tutor API on Render. The editor and memory explorer work while the API wakes up, which can take about a minute. Tutor requests send the current program and relevant context to Gemini through the API. Avoid entering sensitive data.
 
 > **Core Principle — Teach reasoning, not answer copying:**  
 > CScope's deterministic C interpreter (`lib/c-engine.js`) remains the single source of truth for execution state, stack frames, heap allocations, and pointer chains. Gemini acts as the tutor—grounding explanations and interactive multi-step visualisations in actual runtime state rather than guessing memory values.
@@ -71,12 +73,12 @@ To keep pre-existing work and sprint work completely transparent:
 ## Architecture
 
 ```text
-Browser (Post Gemini Sprint/)
+Browser (Post Gemini Sprint/ on GitHub Pages)
   CScope Editor + Deterministic C Engine (lib/c-engine.js)
        │
        │  Code + Selected Lines + Live Trace Snapshot & Timeline
        ▼
-FastAPI Backend (backend/app.py on Google Cloud Run)
+FastAPI Backend (backend/app.py on Render)
        │  • Proxy-aware IP rate limiting (X-Forwarded-For)
        │  • Untrusted student code framing & XSS/markup rejection
        │  • Fast Markdown path vs. Constrained JSON Visualisation Schema
@@ -112,7 +114,13 @@ Open `http://127.0.0.1:8080` in your browser.
 
 ---
 
-## Deploy to Google Cloud Run
+## Deploy the frontend and API separately
+
+1. Create a Render Blueprint from [render.yaml](render.yaml). Set `CSCOPE_FRONTEND_ORIGIN` to your GitHub Pages origin (no repository path) and enter `GEMINI_API_KEY` in Render's secret prompt. The API-only service exposes [health](https://cscope-ai-api.onrender.com/api/health) and chat routes. A 404 at the service root is expected.
+2. In your GitHub repository settings, select GitHub Actions as the Pages source. For a fork, set the Actions repository variable `CSCOPE_API_ORIGIN` to your service's HTTPS origin ending in `.onrender.com`. Keep API keys out of Pages. The original repository has a default origin in [scripts/build_pages.py](scripts/build_pages.py).
+3. Run **Publish CScope frontend** under Actions. The workflow also runs when frontend files change on `main`. After a variable change, run it manually. Test a tutor question to verify Gemini access. Health only reports whether a key is configured.
+
+## Original Google Cloud Run setup
 
 ```bash
 gcloud run deploy cscope-ai \

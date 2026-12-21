@@ -858,12 +858,38 @@ def _extract_reply_text(response: types.GenerateContentResponse) -> str:
     return (response.text or "").strip()
 
 
+def _gemini_error(exc: genai_errors.APIError) -> HTTPException:
+    # Provider response bodies can include request data. Only return fixed messages.
+    status = exc.code
+    message = (exc.message or "").lower()
+    if status == 429:
+        return HTTPException(429, "Gemini rate limit or quota reached. Please try again shortly.")
+    if status in (500, 502, 503, 504):
+        return HTTPException(503, f"Gemini is temporarily unavailable ({status}). Please try again shortly.")
+    if status == 404:
+        detail = "Gemini couldn’t find the configured model for this project (404)."
+    elif "location is not supported" in message or "region is not supported" in message:
+        detail = "Gemini is unavailable in the server region."
+    elif "billing" in message or "free tier" in message:
+        detail = "Gemini declined the request because of the project's billing or free tier eligibility."
+    elif status == 401 or "api key" in message or "api_key_invalid" in message:
+        detail = "Gemini rejected the server API key. Check GEMINI_API_KEY on the server."
+    elif status == 403:
+        detail = "Gemini denied access to the configured model or project (403)."
+    elif status == 400:
+        detail = "Gemini rejected the request (400). Check the model settings or try a shorter program."
+    else:
+        detail = "Gemini returned an upstream error. Please try again."
+    return HTTPException(502, detail)
+
+
 @app.get("/api/health")
 def health() -> dict[str, object]:
     return {
         "status": "ok",
         "geminiConfigured": _get_api_key() is not None,
         "model": _get_model(),
+        "revision": os.getenv("RENDER_GIT_COMMIT", "")[:7],
     }
 
 
@@ -981,12 +1007,7 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Gemini took too long to respond. Please try again.")
     except genai_errors.APIError as exc:
-        status = getattr(exc, "code", None)
-        if status == 429:
-            raise HTTPException(status_code=429, detail="Gemini rate limit or quota reached. Please try again shortly.")
-        if status in (401, 403):
-            raise HTTPException(status_code=502, detail="Gemini rejected the server API key. Check GEMINI_API_KEY in .env.")
-        raise HTTPException(status_code=502, detail="Gemini returned an upstream error. Please try again.")
+        raise _gemini_error(exc) from None
     except Exception:
         raise HTTPException(status_code=502, detail="Unable to reach Gemini right now. Please try again.")
 
