@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: cscope-ai-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - backend/**
+        - Dockerfile
+        - .dockerignore
+        - render.yaml
+    envVars:
+      - key: CSCOPE_API_ONLY
+        value: "true"
+      - key: CSCOPE_FRONTEND_ORIGIN
+        value: https://anmol-dhingra-22.github.io
+      - key: GEMINI_MODEL
+        value: gemini-4-hydrogen
+      - key: GEMINI_API_KEY
+        sync: false

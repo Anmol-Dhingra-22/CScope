@@ -14,6 +14,7 @@ from typing import Literal, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
@@ -98,6 +99,18 @@ Core principles:
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
 
 app = FastAPI(title="CScope AI", docs_url=None, redoc_url=None)
+
+# Pages projects share the account's origin. The repository path is not part of Origin.
+pages_origin = os.getenv("CSCOPE_FRONTEND_ORIGIN", "").strip().rstrip("/")
+if pages_origin:
+    if not re.fullmatch(r"https://[a-z0-9-]+\.github\.io", pages_origin):
+        raise ValueError("CSCOPE_FRONTEND_ORIGIN must be an HTTPS GitHub Pages origin")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[pages_origin],
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
 
 
 class HistoryTurn(BaseModel):
@@ -990,5 +1003,6 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
     return JSONResponse(response_body)
 
 
-# Serve the CScope frontend from the same origin.
-app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
+# Local development and the original Cloud Run deployment still serve the UI.
+if os.getenv("CSCOPE_API_ONLY", "").lower() != "true":
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
