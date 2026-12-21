@@ -4344,6 +4344,13 @@ kbd {
   color: #7c4d00;
   border-bottom: 1px solid var(--border);
 }
+.ai-status-banner button {
+  margin-left: 8px;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 :is([data-theme=dark], [data-theme=vscode]) .ai-status-banner {
   background: #332713;
   color: #f4c675;

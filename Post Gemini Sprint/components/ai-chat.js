@@ -502,21 +502,14 @@
       [code, currentTopic, traceContext, nextStepInfo, dirty]
     );
 
-    // Check backend health once opened or expanded.
+    // Wake a sleeping API while the student explores the editor.
+    const checkHealth = useCallback(() => {
+      setHealth(null);
+      CScope.tutorApi.check().then(setHealth);
+    }, []);
     useEffect(() => {
-      if (!open && !expanded) return;
-      if (health !== null) return;
-      let cancelled = false;
-      fetch("/api/health")
-        .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Health check failed"))))
-        .then((data) => {
-          if (!cancelled) setHealth(data);
-        })
-        .catch(() => {
-          if (!cancelled) setHealth({ status: "offline", geminiConfigured: false });
-        });
-      return () => { cancelled = true; };
-    }, [open, expanded, health]);
+      checkHealth();
+    }, [checkHealth]);
 
     const vizMessages = useMemo(
       () => messages.filter((m) => m.role === "assistant" && m.visualisation),
@@ -622,27 +615,19 @@
       setLoadingViz(preferViz);
 
       try {
-        const res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            message: apiMessage,
-            code: reqCode,
-            filename: reqFilename,
-            dirty: Boolean(dirty),
-            preferVisualisation: preferViz,
-            mode: reqMode,
-            hintLevel: options.hintLevel || null,
-            predictionCheck: !dirty && options.predictionCheck ? options.predictionCheck : null,
-            selection: selectionPayload,
-            trace: dirty ? null : traceContext || null,
-            history: historyPayload
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.detail || `Request failed (${res.status})`);
-        }
+        const data = await CScope.tutorApi.chat({
+          message: apiMessage,
+          code: reqCode,
+          filename: reqFilename,
+          dirty: Boolean(dirty),
+          preferVisualisation: preferViz,
+          mode: reqMode,
+          hintLevel: options.hintLevel || null,
+          predictionCheck: !dirty && options.predictionCheck ? options.predictionCheck : null,
+          selection: selectionPayload,
+          trace: dirty ? null : traceContext || null,
+          history: historyPayload
+        }, setHealth);
 
         const normaliser = CScope.normaliseVisualisation;
         const validatedViz = data.visualisation && typeof normaliser === "function"
@@ -835,6 +820,7 @@
       loading,
       loadingViz,
       health,
+      checkHealth,
       attachedSelection,
       setAttachedSelection,
       contextSummary,
@@ -1201,11 +1187,22 @@
     );
   }
 
+  function TutorStatus({ tutor }) {
+    const message = CScope.tutorApi.notice(tutor.health);
+    if (!message) return null;
+    return h("div", { className: "ai-status-banner", role: "status" },
+      message,
+      tutor.health?.status === "offline" && h("button", {
+        type: "button", onClick: tutor.checkHealth
+      }, "Retry")
+    );
+  }
+
   // Compact bottom-right launcher + floating chat panel (shown when not in expanded workspace view).
   function AiCompactOverlay({ tutor }) {
     const {
       open, setOpen, messages, vizMessages, input, setInput,
-      loading, health, attachedSelection, setAttachedSelection,
+      loading, attachedSelection, setAttachedSelection,
       contextSummary, filename, dirty, expandToWorkspace, minimiseAll, resetChat, sendMessage
     } = tutor;
 
@@ -1267,11 +1264,7 @@
           onMinimise: minimiseAll
         })
       ),
-      health && !health.geminiConfigured && h("div", { className: "ai-status-banner" },
-        health.status === "offline"
-          ? "Backend not reachable. Start the CScope server to use AI."
-          : "Server is running, but GEMINI_API_KEY is not set in .env yet."
-      ),
+      h(TutorStatus, { tutor }),
       h(MessageList, {
         messages,
         loading,
@@ -1332,7 +1325,7 @@
       workspaceTab, setWorkspaceTab, messages, vizMessages,
       activeVizEntry, setActiveVizMsgId, activeVizStepIndex, setActiveVizStepIndex,
       isVizFileMismatch, isVizCodeStale,
-      input, setInput, loading, loadingViz, health, attachedSelection, setAttachedSelection,
+      input, setInput, loading, loadingViz, attachedSelection, setAttachedSelection,
       contextSummary, filename, dirty, collapseToCompact, minimiseAll, resetChat, sendMessage
     } = tutor;
 
@@ -1405,11 +1398,7 @@
         )
       ),
 
-      health && !health.geminiConfigured && h("div", { className: "ai-status-banner" },
-        health.status === "offline"
-          ? "Backend not reachable. Start the CScope server to use AI."
-          : "Server is running, but GEMINI_API_KEY is not set in .env yet."
-      ),
+      h(TutorStatus, { tutor }),
 
       /* Upper Stage: Interactive Visualiser OR Chat Thread */
       h("div", { className: "ai-workspace-stage" },
