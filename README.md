@@ -90,6 +90,8 @@ Google Gemini API (google-genai SDK · gemini-4-hydrogen)
 Trusted CScope UI Renderer (ai-chat.js + ai-visualiser.js)
 ```
 
+The API-only deployment tries `gemini-helium` once if Hydrogen returns HTTP 500, 502, 503 or 504. Both attempts share a 45-second response deadline. The chat response identifies the model that answered. Key and quota errors do not trigger a model switch.
+
 ---
 
 ## Local Setup

@@ -31,6 +31,8 @@ FRONTEND_DIR = ROOT_DIR / "Post Gemini Sprint"
 load_dotenv(ROOT_DIR / ".env")
 
 DEFAULT_MODEL = "gemini-4-hydrogen"
+BACKUP_MODEL = "gemini-helium"
+TRANSIENT_ERRORS = (500, 502, 503, 504)
 RATE_LIMIT_MAX_REQUESTS = 30
 RATE_LIMIT_WINDOW_SECONDS = 60
 RATE_LIMIT_MAX_TRACKED_IPS = 2048
@@ -864,7 +866,7 @@ def _gemini_error(exc: genai_errors.APIError) -> HTTPException:
     message = (exc.message or "").lower()
     if status == 429:
         return HTTPException(429, "Gemini rate limit or quota reached. Please try again shortly.")
-    if status in (500, 502, 503, 504):
+    if status in TRANSIENT_ERRORS:
         return HTTPException(503, f"Gemini is temporarily unavailable ({status}). Please try again shortly.")
     if status == 404:
         detail = "Gemini couldn’t find the configured model for this project (404)."
@@ -914,16 +916,16 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
         )
     contents = _build_contents(payload, include_viz_directive=wants_visualisation)
 
-    def _call_gemini() -> tuple[str, dict[str, object] | None, bool]:
-        client = genai.Client(api_key=api_key)
-        supports_thinking = model.startswith(("gemini-4", "gemini-3"))
+    def _generate(client: genai.Client, model: str) -> tuple[str, dict[str, object] | None, bool]:
+        supports_thinking = model.startswith(("gemini-4", "gemini-3")) or model == BACKUP_MODEL
 
         if not wants_visualisation:
             fast_kwargs: dict[str, object] = {
                 "system_instruction": TEXT_ONLY_SYSTEM_INSTRUCTION,
                 "max_output_tokens": FAST_TEXT_MAX_OUTPUT_TOKENS,
-                "temperature": 0.35,
             }
+            if model != BACKUP_MODEL:
+                fast_kwargs["temperature"] = 0.35
             if supports_thinking:
                 fast_kwargs["thinking_config"] = types.ThinkingConfig(
                     thinking_level=types.ThinkingLevel.LOW,
@@ -949,8 +951,9 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
         base_kwargs: dict[str, object] = {
             "system_instruction": SYSTEM_INSTRUCTION,
             "max_output_tokens": MAX_OUTPUT_TOKENS,
-            "temperature": 0.35,
         }
+        if model != BACKUP_MODEL:
+            base_kwargs["temperature"] = 0.35
         if supports_thinking:
             base_kwargs["thinking_config"] = types.ThinkingConfig(
                 thinking_level=types.ThinkingLevel.LOW,
@@ -1000,8 +1003,20 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
         )
         return _extract_reply_text(plain_resp), None, True
 
+    def _call_gemini():
+        # Keep both attempts inside the original deadline. Never switch on quota or key errors.
+        options = types.HttpOptions(timeout=40000, retry_options=types.HttpRetryOptions(attempts=1))
+        with genai.Client(api_key=api_key, http_options=options) as client:
+            try:
+                return model, _generate(client, model)
+            except genai_errors.APIError as exc:
+                if (exc.code not in TRANSIENT_ERRORS or model != DEFAULT_MODEL
+                        or os.getenv("CSCOPE_API_ONLY", "").lower() != "true"):
+                    raise
+                return BACKUP_MODEL, _generate(client, BACKUP_MODEL)
+
     try:
-        reply, visualisation, viz_fallback = await asyncio.wait_for(
+        actual_model, (reply, visualisation, viz_fallback) = await asyncio.wait_for(
             asyncio.to_thread(_call_gemini), timeout=GEMINI_TIMEOUT_SECONDS
         )
     except asyncio.TimeoutError:
@@ -1017,7 +1032,7 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
     response_body: dict[str, object] = {
         "reply": reply,
         "visualisation": visualisation,
-        "model": model,
+        "model": actual_model,
     }
     if viz_fallback:
         response_body["visualisationFallback"] = True
