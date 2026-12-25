@@ -327,6 +327,7 @@
       filename,
       dirty,
       traceContext: aiTraceContext,
+      traceSteps: dirty ? null : trace.steps,
       nextStepInfo: aiNextStepInfo,
       currentTopic: currentExample?.topic || null,
       learnerSummary,

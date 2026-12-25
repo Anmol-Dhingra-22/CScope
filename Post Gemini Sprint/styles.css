@@ -4355,6 +4355,10 @@ kbd {
   background: #332713;
   color: #f4c675;
 }
+[data-theme] .ai-status-banner.is-info {
+  background: var(--bg);
+  color: var(--muted);
+}
 .ai-messages {
   flex: 1;
   overflow-y: auto;

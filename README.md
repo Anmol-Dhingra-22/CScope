@@ -10,7 +10,7 @@
 
 CScope AI pairs a browser-based C interpreter and memory visualiser with a tutor powered by the **Gemini API** (`google-genai`). Try **Follow the pointer**, advance to step 5 and ask why writing through `p` changed `x`.
 
-The [original Cloud Run deployment](https://cscope-109661987957.asia-south1.run.app) went offline when sprint billing was disabled. The current demo runs the frontend on GitHub Pages and the tutor API on Render. The editor and memory explorer work while the API wakes up, which can take about a minute. Tutor requests send the current program and relevant context to Gemini through the API. Avoid entering sensitive data.
+The [original Cloud Run deployment](https://cscope-109661987957.asia-south1.run.app) went offline when sprint billing was disabled. The current demo runs the frontend on GitHub Pages and the tutor API on Render. The free API can take about a minute to wake up. The editor, memory explorer and live trace starters work in the browser during startup. Gemini requests send the current program and relevant context, including recent conversation history, to Gemini through the API. Avoid entering sensitive data.
 
 > **Core Principle — Teach reasoning, not answer copying:**  
 > CScope's deterministic C interpreter (`lib/c-engine.js`) remains the single source of truth for execution state, stack frames, heap allocations, and pointer chains. Gemini acts as the tutor—grounding explanations and interactive multi-step visualisations in actual runtime state rather than guessing memory values.
@@ -83,14 +83,20 @@ FastAPI Backend (backend/app.py on Render)
        │  • Untrusted student code framing & XSS/markup rejection
        │  • Fast Markdown path vs. Constrained JSON Visualisation Schema
        ▼
-Google Gemini API (google-genai SDK · gemini-4-hydrogen)
+Google Gemini API (google-genai SDK · gemini-3.5-flash-lite)
        │
        │  Pydantic-validated { reply, visualisation } + Trace Cross-Check
        ▼
 Trusted CScope UI Renderer (ai-chat.js + ai-visualiser.js)
 ```
 
-The API-only deployment tries `gemini-helium` once if Hydrogen returns HTTP 500, 502, 503 or 504. Both attempts share a 45-second response deadline. The chat response identifies the model that answered. Key and quota errors do not trigger a model switch.
+### Tutor availability
+
+The page starts a single `/api/health` request to Render before loading the editor. The first question shares that request if it is still pending. This check sends no user code and makes no Gemini call. The notice in chat estimates about 50 seconds for startup, which can vary.
+
+When connected, CScope asks Gemini first. During startup or after a failed response, the browser can use the current interpreter snapshots for the step explanation starter, next-step hints and the pointer walkthrough starter. The walkthrough supports short, single-frame stack examples with resolved targets, including **Follow the pointer**. These answers are labelled **Live trace**. Edited code needs a fresh **Visualise** run. For open-ended questions, **Try again** resends a failed question while the original code and trace are still current.
+
+Render uses `gemini-3.5-flash-lite`. HTTP 500, 502, 503 and 504 responses trigger up to two retries after one and two seconds. If those attempts fail or the primary times out, the API-only deployment tries `gemini-4-hydrogen` once. The primary gets up to 12 seconds within a 20-second generation budget for text and 27 seconds within 45 seconds for diagrams. Key and quota errors stop immediately. The response includes the answering model and number of generation attempts.
 
 ---
 
@@ -113,6 +119,17 @@ cp .env.example .env
 ```
 
 Open `http://127.0.0.1:8080` in your browser.
+
+### Reliability checks
+
+Run the offline tests with Node.js 20+ and the Python environment above.
+
+```bash
+node --test tests/*.test.js
+.venv/bin/python -m unittest discover -s tests
+```
+
+For a release check, block the API in the browser and try all three starters on **Follow the pointer**. Restore the connection and ask a free-form question such as “Why does writing through p change x?” to verify Gemini itself. A successful health check only confirms that a key is present.
 
 ---
 

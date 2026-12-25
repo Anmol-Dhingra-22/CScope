@@ -12,6 +12,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Literal, Optional
 
+import httpx2
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,12 +32,18 @@ FRONTEND_DIR = ROOT_DIR / "Post Gemini Sprint"
 load_dotenv(ROOT_DIR / ".env")
 
 DEFAULT_MODEL = "gemini-4-hydrogen"
-BACKUP_MODEL = "gemini-helium"
+FLASH_LITE_MODEL = "gemini-3.5-flash-lite"
+HELIUM_MODEL = "gemini-helium"
+BACKUPS = {FLASH_LITE_MODEL: DEFAULT_MODEL, DEFAULT_MODEL: HELIUM_MODEL}
+RETRY_DELAYS = (1.0, 2.0)
 TRANSIENT_ERRORS = (500, 502, 503, 504)
 RATE_LIMIT_MAX_REQUESTS = 30
 RATE_LIMIT_WINDOW_SECONDS = 60
 RATE_LIMIT_MAX_TRACKED_IPS = 2048
-GEMINI_TIMEOUT_SECONDS = 45.0
+TEXT_PRIMARY_SECONDS = 12.0
+TEXT_TIMEOUT_SECONDS = 20.0
+VISUAL_PRIMARY_SECONDS = 27.0
+VISUAL_TIMEOUT_SECONDS = 45.0
 MAX_OUTPUT_TOKENS = 6144
 FAST_TEXT_MAX_OUTPUT_TOKENS = 2048
 
@@ -916,22 +923,22 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
         )
     contents = _build_contents(payload, include_viz_directive=wants_visualisation)
 
-    def _generate(client: genai.Client, model: str) -> tuple[str, dict[str, object] | None, bool]:
-        supports_thinking = model.startswith(("gemini-4", "gemini-3")) or model == BACKUP_MODEL
+    async def _generate(client, model: str) -> tuple[str, dict[str, object] | None, bool]:
+        supports_thinking = model.startswith(("gemini-4", "gemini-3")) or model == HELIUM_MODEL
 
         if not wants_visualisation:
             fast_kwargs: dict[str, object] = {
                 "system_instruction": TEXT_ONLY_SYSTEM_INSTRUCTION,
                 "max_output_tokens": FAST_TEXT_MAX_OUTPUT_TOKENS,
             }
-            if model != BACKUP_MODEL:
+            if model != HELIUM_MODEL:
                 fast_kwargs["temperature"] = 0.35
             if supports_thinking:
                 fast_kwargs["thinking_config"] = types.ThinkingConfig(
                     thinking_level=types.ThinkingLevel.LOW,
                 )
             try:
-                fast_resp = client.models.generate_content(
+                fast_resp = await client.models.generate_content(
                     model=model,
                     contents=contents,
                     config=types.GenerateContentConfig(**fast_kwargs),
@@ -940,7 +947,7 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
             except genai_errors.APIError as exc:
                 if getattr(exc, "code", None) == 400 and "thinking_config" in fast_kwargs:
                     fast_kwargs.pop("thinking_config", None)
-                    fast_resp = client.models.generate_content(
+                    fast_resp = await client.models.generate_content(
                         model=model,
                         contents=contents,
                         config=types.GenerateContentConfig(**fast_kwargs),
@@ -952,7 +959,7 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
             "system_instruction": SYSTEM_INSTRUCTION,
             "max_output_tokens": MAX_OUTPUT_TOKENS,
         }
-        if model != BACKUP_MODEL:
+        if model != HELIUM_MODEL:
             base_kwargs["temperature"] = 0.35
         if supports_thinking:
             base_kwargs["thinking_config"] = types.ThinkingConfig(
@@ -967,7 +974,7 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
 
         raw_text = ""
         try:
-            response = client.models.generate_content(
+            response = await client.models.generate_content(
                 model=model,
                 contents=contents,
                 config=types.GenerateContentConfig(**json_kwargs),
@@ -978,7 +985,7 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
             if getattr(exc, "code", None) == 400:
                 fallback_kwargs = dict(base_kwargs)
                 fallback_kwargs.pop("thinking_config", None)
-                response = client.models.generate_content(
+                response = await client.models.generate_content(
                     model=model,
                     contents=contents,
                     config=types.GenerateContentConfig(**fallback_kwargs),
@@ -996,30 +1003,59 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
             SYSTEM_INSTRUCTION
             + "\n\nRespond directly in clean Markdown prose only (do not wrap in JSON)."
         )
-        plain_resp = client.models.generate_content(
+        plain_resp = await client.models.generate_content(
             model=model,
             contents=contents,
             config=types.GenerateContentConfig(**plain_kwargs),
         )
         return _extract_reply_text(plain_resp), None, True
 
-    def _call_gemini():
-        # Keep both attempts inside the original deadline. Never switch on quota or key errors.
-        options = types.HttpOptions(timeout=40000, retry_options=types.HttpRetryOptions(attempts=1))
-        with genai.Client(api_key=api_key, http_options=options) as client:
+    deadline = VISUAL_TIMEOUT_SECONDS if wants_visualisation else TEXT_TIMEOUT_SECONDS
+    primary_budget = VISUAL_PRIMARY_SECONDS if wants_visualisation else TEXT_PRIMARY_SECONDS
+    backup = BACKUPS.get(model) if os.getenv("CSCOPE_API_ONLY", "").lower() == "true" else None
+    attempts = 0
+
+    async def _primary(aio):
+        nonlocal attempts
+        for delay in (0, *RETRY_DELAYS):
+            if delay:
+                await asyncio.sleep(delay)
+            attempts += 1
             try:
-                return model, _generate(client, model)
+                return await _generate(aio, model)
             except genai_errors.APIError as exc:
-                if (exc.code not in TRANSIENT_ERRORS or model != DEFAULT_MODEL
-                        or os.getenv("CSCOPE_API_ONLY", "").lower() != "true"):
+                if exc.code not in TRANSIENT_ERRORS or attempts > len(RETRY_DELAYS):
                     raise
-                return BACKUP_MODEL, _generate(client, BACKUP_MODEL)
+                logger.warning("Retrying %s after HTTP %s", model, exc.code)
+
+    async def _call_gemini():
+        nonlocal attempts
+        # Disable SDK retries so backoff and schema compatibility calls share
+        # one time budget. A stalled primary must leave time for the backup.
+        options = types.HttpOptions(timeout=int(deadline * 1000), retry_options=types.HttpRetryOptions(attempts=1))
+        with genai.Client(api_key=api_key, http_options=options) as client:
+            async with client.aio as aio:
+                try:
+                    result = await asyncio.wait_for(_primary(aio), timeout=primary_budget if backup else deadline)
+                    return model, result
+                except genai_errors.APIError as exc:
+                    if not backup or exc.code not in TRANSIENT_ERRORS:
+                        raise
+                    reason = exc.code
+                except (asyncio.TimeoutError, httpx2.TimeoutException):
+                    if not backup:
+                        raise
+                    reason = "timeout"
+
+                logger.warning("Gemini %s failed (%s), trying %s", model, reason, backup)
+                attempts += 1
+                return backup, await _generate(aio, backup)
 
     try:
         actual_model, (reply, visualisation, viz_fallback) = await asyncio.wait_for(
-            asyncio.to_thread(_call_gemini), timeout=GEMINI_TIMEOUT_SECONDS
+            _call_gemini(), timeout=deadline
         )
-    except asyncio.TimeoutError:
+    except (asyncio.TimeoutError, httpx2.TimeoutException):
         raise HTTPException(status_code=504, detail="Gemini took too long to respond. Please try again.")
     except genai_errors.APIError as exc:
         raise _gemini_error(exc) from None
@@ -1033,6 +1069,7 @@ async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
         "reply": reply,
         "visualisation": visualisation,
         "model": actual_model,
+        "attempts": attempts,
     }
     if viz_fallback:
         response_body["visualisationFallback"] = True

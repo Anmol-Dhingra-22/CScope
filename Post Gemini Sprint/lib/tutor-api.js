@@ -1,5 +1,5 @@
 // Only the Pages build sets data-api-origin. Local and Cloud Run use same-origin routes.
-(() => {
+const CScopeTutorApi = (() => {
   "use strict";
   const origin = document.documentElement.dataset.apiOrigin;
   const base = origin ?? "";
@@ -22,10 +22,12 @@
     return pending;
   }
 
-  function notice(health) {
-    if (health?.geminiConfigured) return "";
-    if (!health) return "Starting CScope AI… The first connection can take about a minute.";
-    if (health.status === "offline") return "The AI tutor is offline. You can still run and explore C programs.";
+  function notice(health, firstQuestion = false) {
+    if (health?.geminiConfigured) {
+      return firstQuestion ? "Some Gemini replies can take up to 50 seconds. You can keep exploring your code." : "";
+    }
+    if (!health) return "Starting the tutor… Some questions may take around 50 seconds. Live trace explanations are available now.";
+    if (health.status === "offline") return "Can’t reach the tutor. Live trace explanations still work.";
     return "The AI tutor isn’t configured yet. The editor and memory explorer are available.";
   }
 
@@ -48,11 +50,14 @@
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok || typeof data.reply !== "string") {
-      if (response.status === 503) readyUntil = 0;
+      // A structured upstream error still proves the API is awake.
+      if (response.status >= 500 && typeof data.detail !== "string") readyUntil = 0;
       throw new Error(typeof data.detail === "string" ? data.detail : "The tutor couldn’t respond. Please try again.");
     }
     return data;
   }
 
-  CScope.tutorApi = { check, chat, notice };
+  // Start before React and the editor load. Chat shares the same in-flight
+  // request and never sends code or consumes Gemini quota on page load.
+  return { check, chat, notice, startup: check() };
 })();

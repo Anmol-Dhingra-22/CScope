@@ -333,9 +333,9 @@
   }
 
   const STARTER_PROMPTS = [
-    { text: "Show me an interactive visualisation of how pointers and values change in this program.", preferViz: true },
-    { text: "Explain what is happening at the current step.", preferViz: false },
-    { text: "Give me a hint on what the next step will change.", preferViz: false }
+    { text: CScope.traceTutor.walkthrough, preferViz: true },
+    { text: CScope.traceTutor.explain, preferViz: false },
+    { text: CScope.traceTutor.hint, preferViz: false }
   ];
 
   const SELECTION_PROMPTS = [
@@ -348,7 +348,7 @@
       icon: CornerDownRight,
       title: "Visualise pointer targets & reassignments",
       desc: "Watch pointer arrows move and target variables update step by step.",
-      prompt: "Show me an interactive step-by-step visualisation of how the pointers and target variables change in this program."
+      prompt: CScope.traceTutor.walkthrough
     },
     {
       icon: MemoryStick,
@@ -446,6 +446,7 @@
     filename,
     dirty,
     traceContext,
+    traceSteps,
     nextStepInfo,
     currentTopic,
     learnerSummary,
@@ -467,6 +468,7 @@
     const [loading, setLoading] = useState(false);
     const [loadingViz, setLoadingViz] = useState(false);
     const [health, setHealth] = useState(null);
+    const [failed, setFailed] = useState(null);
     const [attachedSelection, setAttachedSelection] = useState(null);
     const [predictOpen, setPredictOpen] = useState(false);
     const [predictInput, setPredictInput] = useState("");
@@ -502,14 +504,14 @@
       [code, currentTopic, traceContext, nextStepInfo, dirty]
     );
 
-    // Wake a sleeping API while the student explores the editor.
+    // Reuse the health probe started by the page head.
     const checkHealth = useCallback(() => {
       setHealth(null);
-      CScope.tutorApi.check().then(setHealth);
+      CScopeTutorApi.check().then(setHealth);
     }, []);
     useEffect(() => {
-      checkHealth();
-    }, [checkHealth]);
+      CScopeTutorApi.startup.then(setHealth);
+    }, []);
 
     const vizMessages = useMemo(
       () => messages.filter((m) => m.role === "assistant" && m.visualisation),
@@ -561,6 +563,7 @@
 
     const resetChat = useCallback(() => {
       setMessages([]);
+      setFailed(null);
       setActiveVizMsgId(null);
       setVizStepMap({});
       setInput("");
@@ -572,7 +575,7 @@
       setWorkspaceTab("visualiser");
     }, []);
 
-    const sendMessage = useCallback(async (overrideText, options = {}) => {
+    const sendMessage = useCallback(async (overrideText, options = {}, retry = null) => {
       const text = (typeof overrideText === "string" ? overrideText : input).trim();
       if (!text || loading) return;
 
@@ -585,7 +588,7 @@
         ? `\n\n[Student study profile (browser-local): ${learnerSummary}. Tailor explanation depth and examples accordingly without claiming unverified mastery.]`
         : "";
       const apiMessage = (text + profileNote).slice(0, 1980);
-      const selectionPayload = attachedSelection && reqMode === "chat"
+      const selectionPayload = retry ? retry.selection : attachedSelection && reqMode === "chat"
         ? {
             text: attachedSelection.text.slice(0, 8000),
             startLine: attachedSelection.startLine,
@@ -600,14 +603,15 @@
         badgeLabel: options.userBadge || null,
         selectionLabel: selectionPayload ? formatLineLabel(selectionPayload) : null
       };
-      const historyPayload = messages
-        .filter((m) => !m.error)
+      const historyPayload = (retry ? messages.slice(0, -2) : messages)
+        .filter((m, i, turns) => !m.error && !turns[i + 1]?.error)
         .slice(-10)
         .map((m) => ({ role: m.role, text: String(m.text || "").slice(0, 7900) }));
 
-      setMessages((prev) => [...prev, userTurn]);
+      setFailed(null);
+      setMessages((prev) => retry ? prev.slice(0, -1) : [...prev, userTurn]);
       if (typeof overrideText !== "string") setInput("");
-      if (selectionPayload) setAttachedSelection(null);
+      if (selectionPayload && !retry) setAttachedSelection(null);
       if (expanded && !preferViz && !activeVizEntry) {
         setWorkspaceTab("chat");
       }
@@ -615,7 +619,14 @@
       setLoadingViz(preferViz);
 
       try {
-        const data = await CScope.tutorApi.chat({
+        const local = !dirty && !selectionPayload && CScope.traceTutor.answer({
+          text, trace: traceContext, steps: traceSteps, next: nextStepInfo, code,
+          hintLevel: reqMode === "hint" ? options.hintLevel : null
+        });
+        // During startup, answer supported prompts immediately. Once ready,
+        // prefer Gemini and keep the original snapshot as an offline fallback.
+        const useLocal = local && (options.localOnly || !health?.geminiConfigured);
+        let data = useLocal ? local : await CScopeTutorApi.chat({
           message: apiMessage,
           code: reqCode,
           filename: reqFilename,
@@ -627,12 +638,17 @@
           selection: selectionPayload,
           trace: dirty ? null : traceContext || null,
           history: historyPayload
-        }, setHealth);
+        }, setHealth).catch(err => {
+          if (local) return local;
+          throw err;
+        });
 
         const normaliser = CScope.normaliseVisualisation;
-        const validatedViz = data.visualisation && typeof normaliser === "function"
-          ? normaliser(data.visualisation)
-          : null;
+        let validatedViz = data.visualisation && normaliser?.(data.visualisation);
+        if (!validatedViz && local?.visualisation) {
+          data = local;
+          validatedViz = normaliser?.(local.visualisation);
+        }
         const hadVizFallback = Boolean(data.visualisationFallback) || Boolean(data.visualisation && !validatedViz);
         const msgId = Date.now() + "-a";
 
@@ -642,6 +658,7 @@
             id: msgId,
             role: "assistant",
             text: data.reply || "No response received.",
+            traceLabel: data === local ? `Live trace · Step ${traceContext.stepNumber}` : null,
             visualisation: validatedViz,
             visualisationFallback: hadVizFallback,
             guidedMode: reqMode,
@@ -665,6 +682,8 @@
           setWorkspaceTab("chat");
         }
       } catch (err) {
+        setFailed({ text, options, selection: selectionPayload, code, filename, trace: traceContext });
+        if (expanded) setWorkspaceTab("chat");
         const message = err instanceof Error ? err.message : "Could not reach CScope AI.";
         setMessages((prev) => [
           ...prev,
@@ -676,7 +695,7 @@
       }
     }, [
       input, loading, attachedSelection, messages, code, filename,
-      dirty, traceContext, learnerSummary, view, setView, expanded, activeVizEntry
+      dirty, traceContext, traceSteps, nextStepInfo, health, learnerSummary, view, setView, expanded, activeVizEntry
     ]);
 
     const submitPrediction = useCallback(() => {
@@ -821,6 +840,9 @@
       loadingViz,
       health,
       checkHealth,
+      retry: failed && failed.code === code && failed.filename === filename && failed.trace === traceContext
+        ? () => sendMessage(failed.text, failed.options, failed)
+        : null,
       attachedSelection,
       setAttachedSelection,
       contextSummary,
@@ -1153,7 +1175,17 @@
               m.badgeLabel && h("span", { className: "ai-msg-selection-tag" }, m.badgeLabel),
               m.selectionLabel && h("span", { className: "ai-msg-selection-tag" }, m.selectionLabel)
             ),
+            m.traceLabel && h("strong", { className: "ai-msg-viz-kicker" }, m.traceLabel),
             h(MessageBody, { text: m.text }),
+            m.error && m === messages.at(-1) && h("div", { className: "ai-guided-cta-row" },
+              tutor.retry && h("button", {
+                type: "button", className: "ai-next-hint-btn", onClick: tutor.retry, disabled: loading
+              }, "Try again"),
+              !dirty && !attachedSelection && h("button", {
+                type: "button", className: "ai-step-confirm-btn", disabled: loading,
+                onClick: () => onSendPrompt(CScope.traceTutor.explain, { localOnly: true })
+              }, "Explain current step")
+            ),
             m.visualisation && h("button", {
               type: "button",
               className: "ai-msg-viz-card",
@@ -1182,15 +1214,16 @@
             })
           )),
       loading && h("div", { className: "ai-message ai-message-assistant ai-thinking" },
-        "Thinking…"
+        tutor.health ? "Thinking…" : "Waiting for the tutor to connect…"
       )
     );
   }
 
   function TutorStatus({ tutor }) {
-    const message = CScope.tutorApi.notice(tutor.health);
+    const message = CScopeTutorApi.notice(tutor.health, tutor.messages.length === 0);
     if (!message) return null;
-    return h("div", { className: "ai-status-banner", role: "status" },
+    const info = !tutor.health || tutor.health.geminiConfigured;
+    return h("div", { className: info ? "ai-status-banner is-info" : "ai-status-banner", role: "status" },
       message,
       tutor.health?.status === "offline" && h("button", {
         type: "button", onClick: tutor.checkHealth
@@ -1409,7 +1442,7 @@
                   h("div", { className: "ai-stage-note-header" },
                     h("span", null,
                       h(SparkleIcon, { size: 12 }),
-                      " Tutor overview"
+                      activeVizEntry.traceLabel ? " Live trace walkthrough" : " Tutor overview"
                     ),
                     h("button", {
                       type: "button",
@@ -1440,7 +1473,7 @@
                   className: `ai-latest-reply-card ${latestAssistantMsg.error ? "is-error" : ""}`
                 },
                   h("div", { className: "ai-stage-note-header" },
-                    h("span", null, latestAssistantMsg.error ? "Notice" : "Latest follow-up answer"),
+                    h("span", null, latestAssistantMsg.traceLabel || (latestAssistantMsg.error ? "Notice" : "Latest follow-up answer")),
                     h("button", {
                       type: "button",
                       className: "ai-stage-note-toggle",
@@ -1577,8 +1610,7 @@
             disabled: loading,
             title: "Generate a new interactive visualisation",
             onClick: () => {
-              const promptText = input.trim() ||
-                "Show me an interactive step-by-step visualisation of this program's memory and pointers.";
+              const promptText = input.trim() || CScope.traceTutor.walkthrough;
               if (input.trim()) setInput("");
               sendMessage(promptText, { preferVisualisation: true });
             }
